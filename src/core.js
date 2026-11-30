@@ -154,6 +154,7 @@ function retainHidden(previous, current, isHidden) {
 
 export class Store {
   constructor(cwd = process.cwd()) {
+    if (cwd === null) return;
     this.cwd = fs.realpathSync(path.resolve(cwd));
     this.root = inside(this.cwd, 'recall');
     this.tasks = inside(this.root, 'tasks');
@@ -185,10 +186,16 @@ export class Store {
     try { fd = fs.openSync(lock, 'wx'); } catch (e) { if (e.code === 'EEXIST') throw new RecallError('Outra operação está gravando. Tente novamente.', 409); throw e; }
     try { return fn(); } finally { fs.closeSync(fd); fs.unlinkSync(lock); }
   }
+  readCollection(name) {
+    const file = inside(this.root, name + '.json');
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
+  }
+  writeCollection(name, value) {
+    atomic(inside(this.root, name + '.json'), JSON.stringify(value, null, 2) + '\n');
+  }
   schedule() {
     this.config();
-    const file = inside(this.root, 'schedule.json');
-    const data = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {
+    const data = this.readCollection('schedule') ?? {
       version: 2,
       revision: 0,
       availability: { timeZone: 'America/Sao_Paulo', windows: [], overtimeHours: 0, overtimeMinutes: 20 },
@@ -221,8 +228,7 @@ export class Store {
     });
   }
   deckCatalog(units = this.list({ includeHidden: true })) {
-    const file = inside(this.root, 'decks.json');
-    const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+    const saved = this.readCollection('decks') ?? [];
     const known = new Set(saved.map(deck => deck.name));
     const discovered = new Set(units.flatMap(unit => [unit.deck, ...(unit.cards || []).map(card => card.deck)]));
     return [...saved, ...[...discovered].filter(name => name && !known.has(name))
@@ -267,7 +273,7 @@ export class Store {
         default:
           throw new RecallError('Ação de plano de estudo inválida.');
       }
-      atomic(inside(this.root, 'decks.json'), JSON.stringify(decks, null, 2) + '\n');
+      this.writeCollection('decks', decks);
       return decks.filter(item => item.status !== 'removed');
     });
   }
@@ -342,7 +348,7 @@ export class Store {
       ensure(revision === snapshot.revision, 'O cronograma mudou. Gere uma nova prévia.', 409);
       const data = update(snapshot);
       data.revision = snapshot.data.revision + 1;
-      atomic(inside(this.root, 'schedule.json'), JSON.stringify(snapshot.restore ? snapshot.restore(data) : data, null, 2) + '\n');
+      this.writeCollection('schedule', snapshot.restore ? snapshot.restore(data) : data);
       return data;
     });
   }
@@ -370,15 +376,18 @@ export class Store {
       return data;
     });
   }
-  list({ includeHidden = false } = {}) {
-    this.config();
-    const list = files(this.tasks).map(file => {
+  readUnits() {
+    return files(this.tasks).map(file => {
       const raw = fs.readFileSync(inside(this.tasks, file), 'utf8');
       const { data, body } = parseMarkdown(raw);
       ensure(typeof data.id === 'string' && data.id, `ID ausente: ${file}`);
       ensure(STATUSES.includes(data.status), `Status inválido: ${file}`);
       return { ...data, file, description: body, version: createHash('sha256').update(raw).digest('hex') };
     });
+  }
+  list({ includeHidden = false } = {}) {
+    this.config();
+    const list = this.readUnits();
     ensure(new Set(list.map(u => u.id)).size === list.length, 'IDs de unidades duplicados; corrija os arquivos antes de continuar.', 409);
     if (includeHidden) return list;
     const hidden = this.hiddenDecks();
@@ -400,8 +409,7 @@ export class Store {
       ensure(typeof description === 'string' && description.length <= 100000, 'Descrição inválida.');
       const file = old?.file || input.file || `${nextId.toLowerCase()} - ${title.replace(/[^\p{L}\p{N} -]/gu, '').slice(0, 90) || 'etapa'}.md`;
       ensure(file.endsWith('.md'), 'Arquivo deve terminar em .md.');
-      const target = inside(this.tasks, file);
-      ensure(old || !fs.existsSync(target), 'Já existe um arquivo nesse caminho.', 409);
+      this.checkUnitPath(file, old, units);
       if (old && input.version) ensure(input.version === old.version, 'Unidade mudou. Reabra antes de salvar.', 409);
       const { file: oldFile, description: oldDescription, version: oldVersion, ...oldData } = old || {};
       const data = {
@@ -428,9 +436,16 @@ export class Store {
       if (milestoneId) data.milestoneId = milestoneId;
       else delete data.milestoneId;
       ensure(Array.isArray(data.sources) && data.sources.every(s => typeof s === 'string'), 'Fontes devem ser uma lista de textos.');
-      atomic(target, render(data, description));
+      this.writeUnit(file, data, description);
       return this.get(nextId);
     });
+  }
+  checkUnitPath(file, old) {
+    const target = inside(this.tasks, file);
+    ensure(old || !fs.existsSync(target), 'Já existe um arquivo nesse caminho.', 409);
+  }
+  writeUnit(file, data, description) {
+    atomic(inside(this.tasks, file), render(data, description));
   }
   link(id, context) {
     return this.mutate(() => {

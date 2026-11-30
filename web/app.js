@@ -265,7 +265,7 @@ async function api(url, method = 'GET', body) {
 function toast(message) { $('#toast').textContent = message; $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 5000); }
 function applyState(next) {
   const decksChanged = JSON.stringify(state?.decks) !== JSON.stringify(next.decks);
-  if (!reading && !next.online) {
+  if (!reading) {
     let storage;
     try { storage = window.localStorage; } catch {}
     reading = readingProgress(next.progressProject, api, storage, window);
@@ -494,7 +494,7 @@ function board() {
   </div>`;
   $('#view').innerHTML = heading('Quadro de estudos', 'Um passo de cada vez, do primeiro contato à revisão.', actions) +
     `<div class="stats"><div class="stat"><span class="stat-icon">▦</span><div><strong>${state.units.length}</strong><small>Fichas de conteúdo</small></div></div><div class="stat"><span class="stat-icon">▱</span><div><strong>${state.cards.filter(due).length}</strong><small>Cartões para revisar</small></div></div><div class="stat"><span class="stat-icon">✓</span><div><strong>${state.attempts.length}</strong><small>Quizzes respondidos</small></div></div></div>` +
-    (!state.units.length && state.online ? '<div class="empty-banner"><div><h3>Nenhuma ficha de conteúdo</h3><p>O quadro online ainda não recebe fichas.</p></div></div>' : !state.units.length ? '<div class="empty-banner"><div><h3>O que você quer entender melhor?</h3><p>Crie uma ficha de conteúdo, reúna seu material e transforme o aprendizado em prática.</p></div><button class="button secondary" data-action="create">Criar primeira ficha de conteúdo ↗</button></div>' : '') +
+    (!state.units.length ? '<div class="empty-banner"><div><h3>O que você quer entender melhor?</h3><p>Crie uma ficha de conteúdo, reúna seu material e transforme o aprendizado em prática.</p></div><button class="button secondary" data-action="create">Criar primeira ficha de conteúdo ↗</button></div>' : '') +
     `<div class="toolbar"><div class="search-wrap"><span>⌕</span><input id="search" class="search" aria-label="Buscar fichas de conteúdo" placeholder="Buscar fichas de conteúdo..." value="${escape(search)}"></div><select id="deck-filter" aria-label="Filtrar plano de estudo"></select><select id="phase-filter" aria-label="Filtrar capítulo"></select><select id="session-filter" aria-label="Filtrar sessão agendada"></select><button type="button" class="button secondary" data-new-board-phase>Novo capítulo</button></div><div id="schedule-strip"></div><div id="board" class="board" tabindex="0" role="region" aria-label="Colunas do quadro de estudos"></div>
     <dialog id="board-phase-editor" aria-labelledby="board-phase-title">
       <header class="dialog-heading"><h2 id="board-phase-title">Novo capítulo</h2><button type="button" class="icon-button close-dialog" aria-label="Fechar">×</button></header>

@@ -7,6 +7,7 @@ import worker from "../online/worker.mjs";
 test("email login, account approval, daily reminder and seven-day session", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../online/migrations/0002_login.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../online/migrations/0003_study_workspace.sql", import.meta.url), "utf8"));
   const messages = [];
   const origin = "https://recall.example";
   const env = {
@@ -16,10 +17,20 @@ test("email login, account approval, daily reminder and seven-day session", asyn
     LOGIN_EMAIL_FROM: "recall@example.com",
     ASSETS: { async fetch() { return new Response(readFileSync(new URL("../web/index.html", import.meta.url))); } },
     EMAIL: { async send(message) { messages.push(message); } },
-    DB: { prepare(sql) { return { bind(...args) {
+    DB: {
+      async batch(statements) {
+        db.exec("BEGIN");
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          db.exec("COMMIT");
+          return results;
+        } catch (error) { db.exec("ROLLBACK"); throw error; }
+      },
+      prepare(sql) { return { bind(...args) {
       const statement = db.prepare(sql);
       return {
-        async run() { return statement.run(...args); },
+        async run() { return { meta: { changes: statement.run(...args).changes } }; },
         async first() { return statement.get(...args) ?? null; },
         async all() { return { results: statement.all(...args) }; },
       };
@@ -72,5 +83,37 @@ test("email login, account approval, daily reminder and seven-day session", asyn
   assert.deepEqual((await (await request("/api/state", null, learnerCookie)).json()).units, []);
   await worker.scheduled({ scheduledTime: scheduledTime + 86400000 }, env);
   assert.equal(messages.length, 3);
+  const api = (path, method, cookie, payload) => worker.fetch(new Request(origin + path, {
+    method,
+    headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  }), env);
+  const unitResponse = await api("/api/units", "POST", learnerCookie, {
+    title: "Ficha da conta", deck: "Estudo", description: "Material",
+    cards: [{ front: "Pergunta", back: "Resposta" }],
+    questions: [{ type: "text", prompt: "Explique", answer: "Referência" }],
+  });
+  assert.equal(unitResponse.status, 201, await unitResponse.clone().text());
+  const { unit } = await unitResponse.json();
+  const { units, cards } = await (await api("/api/state", "GET", learnerCookie)).json();
+  assert.equal(units[0].title, "Ficha da conta");
+  assert.equal(units[0].questions[0].answer, undefined);
+  assert.equal(cards[0].front, "Pergunta");
+  assert.equal((await api(`/api/units/${unit.id}/edit`, "GET", masterCookie)).status, 404);
+  assert.equal((await api(`/api/units/${unit.id}`, "PATCH", masterCookie, { version: unit.version, title: "Outro" })).status, 404);
+  assert.deepEqual((await (await api("/api/state", "GET", masterCookie)).json()).units, []);
+  assert.equal((await api(`/api/units/${unit.id}/reviews`, "POST", learnerCookie, { card: cards[0].id, rating: "good" })).status, 201);
+  assert.equal((await api(`/api/units/${unit.id}/attempts`, "POST", learnerCookie, {
+    answers: { [unit.questions[0].id]: "Minha resposta" },
+  })).status, 201);
+  assert.equal((await api("/api/material/progress", "POST", learnerCookie, {
+    entries: [{ unit: unit.id, lastPage: "material", visited: ["material"], changedAt: Date.now() }],
+  })).status, 200);
+  assert.equal((await (await api(`/api/units/${unit.id}/reading-progress`, "GET", learnerCookie)).json()).lastPage, "material");
+  const schedule = await (await api("/api/schedule", "GET", learnerCookie)).json();
+  assert.equal((await api("/api/schedule/milestones", "POST", learnerCookie, {
+    revision: schedule.revision, milestone: { name: "Capítulo 1", units: [unit.id] },
+  })).status, 201);
+  assert.equal((await (await api("/api/state", "GET", learnerCookie)).json()).schedule.milestones[0].name, "Capítulo 1");
   db.close();
 });

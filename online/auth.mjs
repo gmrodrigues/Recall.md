@@ -161,7 +161,7 @@ export async function authRoutes(request, env) {
   if (!master(env) || !env.PUBLIC_ORIGIN || (env.LOGIN_JWT_SECRET?.length ?? 0) < 32) {
     return page("Login indisponível", "<p>Tente novamente mais tarde.</p>", 503);
   }
-  if (request.method === "POST" && request.headers.get("Origin") !== env.PUBLIC_ORIGIN) {
+  if (!["GET", "HEAD"].includes(request.method) && request.headers.get("Origin") !== env.PUBLIC_ORIGIN) {
     return page("Solicitação inválida", "", 403);
   }
   if (request.method === "POST" && path === "/login") return requestLink(request, env);

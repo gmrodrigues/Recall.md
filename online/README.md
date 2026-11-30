@@ -33,3 +33,15 @@ expires after seven days. The daily approval reminder runs at 12:00 UTC
 When adding study items, derive their owner from the verified session and
 scope both collection queries and individual lookups or mutations to that
 owner. The master role grants access to the approval queue.
+
+## Study data
+
+The authenticated account owns its D1 workspace. The workspace stores
+study units, plans, material, quiz attempts and assessments, flashcard
+reviews, reading progress, notes and their images, study sessions, and
+schedules. The master can approve accounts and has a separate study workspace.
+Workspace mutations commit in a D1 batch guarded by the workspace revision.
+Conflicting writes return HTTP 409 so the client can reopen the affected item.
+
+Desktop exchange and mirroring are separate from the online workspace.
+Local Backlog.md files are available through the desktop installation.
