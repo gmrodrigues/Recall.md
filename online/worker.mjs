@@ -1,9 +1,13 @@
 import { authRoutes, remindApprovals } from "./auth.mjs";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const headers = { "Cache-Control": "no-store" };
     const path = new URL(request.url).pathname;
+    if (path === "/mcp" || path.startsWith("/oauth/") || path.startsWith("/.well-known/oauth-")) {
+      const { mcpFetch } = await import("./mcp.mjs");
+      return mcpFetch(request, env, ctx);
+    }
     if (request.method === "GET" && ["/docs", "/docs/", "/docs/gpt", "/docs/gpt/"].includes(path)) {
       const file = path.startsWith("/docs/gpt") ? "/docs/gpt.html" : "/docs/index.html";
       const asset = await env.ASSETS.fetch(new URL(file, request.url).href);

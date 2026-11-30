@@ -29,6 +29,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RECALL_D1_DATABASE_ID: ${{ vars.RECALL_D1_DATABASE_ID }}
+          RECALL_OAUTH_KV_ID: ${{ vars.RECALL_OAUTH_KV_ID }}
           MASTER_LOGIN: ${{ vars.MASTER_LOGIN }}
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
@@ -42,6 +43,9 @@ jobs:
           if (!process.env.MASTER_LOGIN) throw new Error("Missing MASTER_LOGIN");
           const config = JSON.parse(readFileSync("online/wrangler.jsonc", "utf8"));
           config.d1_databases[0].database_id = id;
+          const kvId = process.env.RECALL_OAUTH_KV_ID ?? "";
+          if (!/^[a-f0-9]{32}$/i.test(kvId) || /^0+$/.test(kvId)) throw new Error("Invalid RECALL_OAUTH_KV_ID");
+          config.kv_namespaces[0].id = kvId;
           config.vars = { ...config.vars, MASTER_LOGIN: process.env.MASTER_LOGIN, DEPLOY_SHA: process.env.GITHUB_SHA };
           writeFileSync("online/wrangler.deploy.json", JSON.stringify(config));
           JS

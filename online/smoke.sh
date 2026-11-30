@@ -5,29 +5,29 @@ npm run build
 node online/stage-assets.mjs
 state_dir=$(mktemp -d)
 server_pid=
-trap 'if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi; rm -r "$state_dir"' EXIT
+trap 'status=$?; if ((status)) && [[ -f "$state_dir/server.log" ]]; then cat "$state_dir/server.log"; fi; if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi; rm -r "$state_dir"' EXIT
 
 wrangler=./node_modules/.bin/wrangler
 config=online/wrangler.jsonc
 port=16423
 "$wrangler" d1 migrations apply DB --local --persist-to "$state_dir" --config "$config"
-"$wrangler" dev --local --persist-to "$state_dir" --port "$port" --config "$config" \
-  --var DEPLOY_SHA:local --var MASTER_LOGIN:owner@example.test \
+"$wrangler" dev --local --infer-origin-from-routes=false --persist-to "$state_dir" --port "$port" --config "$config" \
+  --var DEPLOY_SHA:local --var MASTER_LOGIN:owner@example.test --var PUBLIC_ORIGIN:http://localhost:16423 \
   --var LOGIN_JWT_SECRET:local-smoke-secret-for-testing-only > "$state_dir/server.log" 2>&1 &
 server_pid=$!
 if ! curl -fsS --retry 15 --retry-connrefused --retry-delay 1 --max-time 5 \
-  "http://127.0.0.1:$port/health" -o "$state_dir/health.json"; then
+  "http://localhost:$port/health" -o "$state_dir/health.json"; then
   cat "$state_dir/server.log"
   exit 1
 fi
-curl -fsS "http://127.0.0.1:$port/docs" -o "$state_dir/docs.html"
-curl -fsS "http://127.0.0.1:$port/docs/gpt" -o "$state_dir/gpt.html"
+curl -fsS "http://localhost:$port/docs" -o "$state_dir/docs.html"
+curl -fsS "http://localhost:$port/docs/gpt" -o "$state_dir/gpt.html"
 grep -q 'href="/docs/gpt"' "$state_dir/docs.html"
 grep -q '<h2>ChatGPT web</h2>' "$state_dir/gpt.html"
 
 node --input-type=module - "$state_dir/health.json" <<'JS'
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker from "./online/worker.mjs";
 
@@ -37,8 +37,8 @@ const reply = await worker.fetch(request, { DB: { prepare() { throw new Error("D
 assert.equal(reply.status, 503);
 assert.deepEqual(await reply.json(), { d1: "unavailable" });
 assert.equal((await worker.fetch(new Request("https://example.test/missing"), {})).status, 404);
-const origin = "https://recall-online.gmrodrigues.com";
-const local = "http://127.0.0.1:16423";
+const origin = "http://localhost:16423";
+const local = origin;
 function cookie(email) {
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const claims = Buffer.from(JSON.stringify({ sub: email, aud: origin, exp: Math.floor(Date.now() / 1000) + 60 })).toString("base64url");
@@ -56,4 +56,81 @@ const learnerState = await fetch(local + "/api/state", { headers: { Cookie: cook
 assert.equal((await learnerState.json()).cards[0].front, "Frente");
 const masterState = await fetch(local + "/api/state", { headers: { Cookie: cookie("owner@example.test") } });
 assert.deepEqual((await masterState.json()).units, []);
+const resource = origin + "/mcp";
+const discovery = await fetch(resource);
+assert.equal(discovery.status, 401);
+const metadataUrl = discovery.headers.get("WWW-Authenticate").match(/resource_metadata="([^"]+)"/)[1];
+const metadata = await (await fetch(metadataUrl)).json();
+assert.equal(metadata.resource, resource);
+assert.deepEqual(metadata.authorization_servers, [origin]);
+const oauth = await (await fetch(origin + "/.well-known/oauth-authorization-server")).json();
+assert.ok(oauth.code_challenge_methods_supported.includes("S256"));
+const redirectUri = "http://127.0.0.1:18181/callback";
+const registration = await fetch(oauth.registration_endpoint, {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    client_name: "Teste local Recall", redirect_uris: [redirectUri], token_endpoint_auth_method: "none",
+    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"],
+  }),
+});
+assert.equal(registration.status, 201, await registration.clone().text());
+const { client_id } = await registration.json();
+const verifier = "recall-local-verifier-with-enough-characters-123";
+const challenge = createHash("sha256").update(verifier).digest("base64url");
+const authUrl = oauth.authorization_endpoint + "?" + new URLSearchParams({
+  client_id, redirect_uri: redirectUri, response_type: "code", scope: "study:read",
+  state: "local-test-state", code_challenge: challenge, code_challenge_method: "S256", resource,
+});
+const anonymousConsent = await fetch(authUrl, { redirect: "manual" });
+assert.equal(anonymousConsent.status, 303);
+assert.match(anonymousConsent.headers.get("Location"), /^\/login\?oauth=/);
+const invalidAccount = await fetch(authUrl, { headers: { Cookie: cookie("learner@example.test") }, redirect: "manual" });
+assert.equal(invalidAccount.status, 303);
+const received = await fetch(authUrl, { headers: { Cookie: cookie("owner@example.test") } });
+assert.equal(received.status, 200, await received.clone().text());
+const html = await received.text();
+const handle = html.match(/name="handle" value="([^"]+)"/)[1];
+const cookies = [cookie("owner@example.test"), ...received.headers.getSetCookie().map(value => value.split(";")[0])].join("; ");
+const consent = await fetch(oauth.authorization_endpoint, {
+  method: "POST", redirect: "manual", headers: { Cookie: cookies, Origin: origin },
+  body: new URLSearchParams({ handle, decision: "approve" }),
+});
+assert.equal(consent.status, 303, await consent.clone().text());
+const callback = new URL(consent.headers.get("Location"));
+assert.equal(callback.searchParams.get("state"), "local-test-state");
+const code = callback.searchParams.get("code");
+assert.ok(code);
+const exchange = params => fetch(oauth.token_endpoint, {
+  method: "POST",
+  body: new URLSearchParams({ client_id, ...params }),
+});
+const tokenResponse = await exchange({
+  grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier, resource,
+});
+assert.equal(tokenResponse.status, 200, await tokenResponse.clone().text());
+const { access_token, refresh_token } = await tokenResponse.json();
+assert.ok(refresh_token);
+const rpc = (method, params, token = access_token) => fetch(resource, {
+  method: "POST",
+  headers: { Authorization: "Bearer " + token, "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+});
+const initialize = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
+assert.equal(initialize.status, 200, await initialize.clone().text());
+const listed = await (await rpc("tools/list")).json();
+assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo"]);
+assert.deepEqual(listed.result.tools[0]._meta.securitySchemes[0].scopes, ["study:read"]);
+for (const name of ["listar_planos", "cartoes_vencidos", "progresso_estudo"]) {
+  const call = await (await rpc("tools/call", { name, arguments: {} })).json();
+  assert.ok(call.result.structuredContent, JSON.stringify(call));
+  assert.equal(call.result.structuredContent.fichas ?? call.result.structuredContent.items.length, 0);
+}
+assert.equal((await rpc("tools/list", undefined, "invalid")).status, 401);
+const revoked = await fetch(oauth.revocation_endpoint, {
+  method: "POST", body: new URLSearchParams({ client_id, token: refresh_token, token_type_hint: "refresh_token" }),
+});
+assert.equal(revoked.status, 200, await revoked.clone().text());
+assert.equal((await rpc("tools/list")).status, 401);
+console.log("OAuth PKCE, MCP tools, account isolation and revocation passed.");
 JS

@@ -8,6 +8,7 @@ test("email login, account approval, daily reminder and seven-day session", asyn
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../online/migrations/0002_login.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../online/migrations/0003_study_workspace.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../online/migrations/0004_oauth_continuations.sql", import.meta.url), "utf8"));
   const messages = [];
   const origin = "https://recall.example";
   const env = {

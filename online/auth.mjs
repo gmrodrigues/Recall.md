@@ -5,7 +5,7 @@ const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
 const master = env => env.MASTER_LOGIN?.trim().toLowerCase();
 const emailPattern = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
-const escape = value => value.replace(/[&<>"']/g, c => ({
+export const escape = value => value.replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[c]);
 const base64url = bytes => btoa(String.fromCharCode(...bytes))
@@ -14,7 +14,7 @@ const digest = async token => base64url(new Uint8Array(
   await crypto.subtle.digest("SHA-256", encoder.encode(token)),
 ));
 
-function page(title, body, status = 200) {
+export function page(title, body, status = 200) {
   return new Response(`<!doctype html><html lang="pt-BR"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · Recall Online</title><style>
@@ -33,7 +33,7 @@ li{overflow-wrap:anywhere;margin-bottom:1rem}a{color:#214a98}
   });
 }
 
-function redirect(path, cookie) {
+export function redirect(path, cookie) {
   const headers = new Headers({ Location: path, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin" });
   if (cookie) headers.set("Set-Cookie", cookie);
   return new Response(null, { status: 303, headers });
@@ -51,7 +51,7 @@ async function sign(value, env) {
   )));
 }
 
-async function session(request, env) {
+export async function session(request, env) {
   const cookie = request.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-recall=([^;]+)/)?.[1];
   if (!cookie || cookie.length > 2048) return null;
   try {
@@ -76,11 +76,16 @@ async function send(env, to, subject, text) {
   await env.EMAIL.send({ from: env.LOGIN_EMAIL_FROM, to, subject, text });
 }
 
-async function sendLink(email, env) {
+export async function approvedAccount(email, env) {
+  if (email === master(env)) return true;
+  return Boolean(await env.DB.prepare("SELECT 1 FROM accounts WHERE email = ? AND approved_at IS NOT NULL").bind(email).first());
+}
+
+async function sendLink(email, env, oauthTicket = null) {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const hash = await digest(token);
-  await env.DB.prepare("INSERT INTO login_links VALUES (?, ?, ?)")
-    .bind(hash, email, now() + 900).run();
+  await env.DB.prepare("INSERT INTO login_links (digest, email, expires_at, oauth_ticket) VALUES (?, ?, ?, ?)")
+    .bind(hash, email, now() + 900, oauthTicket).run();
   try {
     await send(env, email, "Seu link para o Recall Online",
       `Abra o link e confirme a entrada. Ele expira em 15 minutos e pode ser usado uma vez.\n\n${env.PUBLIC_ORIGIN}/login/confirm?token=${token}`);
@@ -91,7 +96,9 @@ async function sendLink(email, env) {
 }
 
 async function requestLink(request, env) {
-  const email = String((await request.formData()).get("email") ?? "").trim().toLowerCase();
+  const form = await request.formData();
+  const email = String(form.get("email") ?? "").trim().toLowerCase();
+  const oauthTicket = String(form.get("oauth") ?? "");
   if (email.length > 254 || !emailPattern.test(email)) {
     return page("E-mail inválido", '<p><a href="/login">Voltar ao login</a></p>', 400);
   }
@@ -102,7 +109,7 @@ async function requestLink(request, env) {
     .bind(time, email, time - 60, master(env)).first();
   if (reserved) {
     try {
-      await sendLink(email, env);
+      await sendLink(email, env, /^[a-f0-9-]{36}$/.test(oauthTicket) ? oauthTicket : null);
     } catch (error) {
       await env.DB.prepare("UPDATE accounts SET last_link_at = 0 WHERE email = ? AND last_link_at = ?")
         .bind(email, time).run();
@@ -117,7 +124,7 @@ async function confirm(request, env) {
   if (!/^[\w-]{43}$/.test(token)) return page("Link inválido", '<a href="/login">Pedir outro link</a>', 400);
   const result = await env.DB.prepare(`DELETE FROM login_links WHERE digest = ? AND expires_at > ?
     AND (email = ? OR EXISTS (SELECT 1 FROM accounts
-      WHERE accounts.email = login_links.email AND approved_at IS NOT NULL)) RETURNING email`)
+      WHERE accounts.email = login_links.email AND approved_at IS NOT NULL)) RETURNING email, oauth_ticket`)
     .bind(await digest(token), now(), master(env)).first();
   if (!result) return page("Link usado ou expirado", '<a href="/login">Pedir outro link</a>', 400);
   const header = base64url(encoder.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
@@ -126,7 +133,8 @@ async function confirm(request, env) {
   })));
   const unsigned = `${header}.${payload}`;
   const jwt = `${unsigned}.${await sign(unsigned, env)}`;
-  return redirect("/", `__Host-recall=${jwt}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${WEEK}`);
+  const next = result.oauth_ticket ? "/oauth/resume?ticket=" + encodeURIComponent(result.oauth_ticket) : "/";
+  return redirect(next, `__Host-recall=${jwt}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${WEEK}`);
 }
 
 async function approvals(request, env, viewer) {
@@ -184,8 +192,10 @@ export async function authRoutes(request, env) {
 <input type="hidden" name="token" value="${token}"><button>Entrar</button></form>`);
   }
   if (path === "/login") {
+    const oauthTicket = url.searchParams.get("oauth") ?? "";
     return page("Entrar no Recall Online", `<form method="post"><label for="email">E-mail</label><br>
 <input id="email" type="email" name="email" autocomplete="email" required maxlength="254">
+${/^[a-f0-9-]{36}$/.test(oauthTicket) ? `<input type="hidden" name="oauth" value="${oauthTicket}">` : ""}
 <button>Solicitar link</button></form>`);
   }
   return null;
@@ -194,6 +204,7 @@ export async function authRoutes(request, env) {
 export async function remindApprovals(env, scheduledTime) {
   if (!master(env)) return;
   await env.DB.prepare("DELETE FROM login_links WHERE expires_at <= ?").bind(now()).run();
+  await env.DB.prepare("DELETE FROM oauth_continuations WHERE expires_at <= ?").bind(now()).run();
   const pending = await env.DB.prepare(`SELECT count(*) AS total FROM accounts
     WHERE approved_at IS NULL AND email <> ?`).bind(master(env)).first();
   if (!pending.total) return;

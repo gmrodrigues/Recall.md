@@ -1,0 +1,158 @@
+import { AuthorizationError, OAuthProvider, insufficientScope } from "@cloudflare/workers-oauth-provider";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+import { approvedAccount, escape, page, redirect, session } from "./auth.mjs";
+import { withWorkspace } from "./workspace.mjs";
+
+const scope = "study:read";
+const authPath = "/oauth/authorize";
+const headers = { "Cache-Control": "no-store" };
+const unauthorized = () => new Response("A conta não está autorizada.", { status: 403, headers });
+const toolsMeta = {
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  _meta: { securitySchemes: [{ type: "oauth2", scopes: [scope] }] },
+};
+const result = data => ({ structuredContent: data, content: [{ type: "text", text: JSON.stringify(data) }] });
+
+function validateAuthorization(request) {
+  return request.codeChallengeMethod === "S256" && /^[\w-]{43}$/.test(request.codeChallenge ?? "")
+    && request.scope.every(value => value === scope);
+}
+
+async function authorize(request, env) {
+  const oauth = env.OAUTH_PROVIDER;
+  const url = new URL(request.url);
+  const email = await session(request, env);
+  try {
+    if (request.method === "GET" && url.pathname === "/oauth/resume") {
+      if (!email || !await approvedAccount(email, env)) return unauthorized();
+      const ticket = url.searchParams.get("ticket");
+      const pending = await env.DB.prepare("DELETE FROM oauth_continuations WHERE ticket = ? AND expires_at > ? RETURNING query")
+        .bind(ticket, Math.floor(Date.now() / 1000)).first();
+      return pending ? redirect(authPath + pending.query)
+        : page("Solicitação expirada", "<p>Reinicie a conexão no cliente MCP.</p>", 400);
+    }
+    if (request.method === "GET" && url.pathname === authPath) {
+      const parsed = await oauth.parseAuthRequest(request);
+      if (!validateAuthorization(parsed) || url.search.length > 8192) {
+        return page("Solicitação inválida", "<p>Use OAuth com PKCE S256 e acesso de leitura.</p>", 400);
+      }
+      if (!email || !await approvedAccount(email, env)) {
+        const ticket = crypto.randomUUID();
+        await env.DB.prepare("INSERT INTO oauth_continuations VALUES (?, ?, ?)")
+          .bind(ticket, url.search, Math.floor(Date.now() / 1000) + 900).run();
+        return redirect("/login?oauth=" + ticket);
+      }
+      const client = await oauth.describeConsent(parsed);
+      const consent = await oauth.beginConsent(parsed);
+      const response = page("Autorizar acesso ao Recall Online", `
+<p><strong>${escape(client.clientName)}</strong> pede acesso de leitura aos planos, cartões e progresso da conta ${escape(email)}.</p>
+<p>Destino da autorização: <strong>${escape(client.redirectHost)}</strong>.</p>
+${client.redirectIsLoopback ? "<p>Continue apenas se tiver iniciado a conexão em um aplicativo neste computador.</p>" : ""}
+<form method="post" action="${authPath}">
+<input type="hidden" name="handle" value="${escape(consent.handle)}">
+<button name="decision" value="approve">Autorizar</button>
+<button name="decision" value="deny">Cancelar</button>
+</form>`);
+      for (const cookie of consent.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
+      return response;
+    }
+    if (request.method === "POST" && url.pathname === authPath) {
+      if (request.headers.get("Origin") !== env.PUBLIC_ORIGIN || !email || !await approvedAccount(email, env)) {
+        return unauthorized();
+      }
+      const form = await request.formData();
+      const handle = String(form.get("handle") ?? "");
+      if (form.get("decision") !== "approve") {
+        const denied = await oauth.denyConsent(request, handle);
+        return new Response(null, { status: 303, headers: denied.headers });
+      }
+      const approved = await oauth.approveConsent(request, handle, { scope: [scope] });
+      if (!validateAuthorization(approved.request)) return unauthorized();
+      const grant = await oauth.completeAuthorization({
+        request: approved.request, userId: email, metadata: {}, scope: [scope],
+        props: { email },
+      });
+      approved.headers.set("Location", grant.redirectTo);
+      return new Response(null, { status: 303, headers: approved.headers });
+    }
+    return new Response(null, { status: 405, headers });
+  } catch (error) {
+    if (error instanceof AuthorizationError) {
+      return page("Não foi possível autorizar", "<p>Reinicie a conexão no cliente MCP.</p>", 400);
+    }
+    return new Response("Autorização temporariamente indisponível.", { status: 503, headers });
+  }
+}
+
+function registerTools(server, env, email) {
+  const pagination = {
+    limit: z.number().int().min(1).max(50).optional(),
+    offset: z.number().int().min(0).max(100000).optional(),
+  };
+  function list(name, config, records) {
+    server.registerTool(name, { ...toolsMeta, ...config, inputSchema: pagination },
+      ({ limit = 20, offset = 0 }) => withWorkspace(env.DB, email, store => {
+        const items = records(store);
+        const page = items.slice(offset, offset + limit);
+        return result({ items: page, nextOffset: offset + page.length < items.length ? offset + page.length : null });
+      }));
+  }
+  list("listar_planos", {
+    title: "Listar planos de estudo", description: "Lista apenas os planos ativos da conta autorizada.",
+  }, store => store.deckCatalog().filter(deck => deck.status === "active").map(({ name }) => ({ name })));
+
+  list("cartoes_vencidos", {
+    title: "Consultar cartões vencidos", description: "Lista cartões disponíveis para revisão na conta autorizada.",
+  }, store => store.reviewQueue({ due: true }).map(({ id, unit, title, deck, front, back, due }) =>
+    ({ id, unit, title, deck, front, back, due })));
+
+  server.registerTool("progresso_estudo", {
+    ...toolsMeta, title: "Consultar progresso de estudo",
+    description: "Resume fichas por status, tentativas, revisões e sessões da conta autorizada.",
+    inputSchema: {},
+  }, () => withWorkspace(env.DB, email, store => {
+    const units = store.list();
+    const visible = new Set(units.map(unit => unit.id));
+    return result({
+      fichas: units.length,
+      porStatus: Object.fromEntries([...new Set(units.map(unit => unit.status))]
+        .map(status => [status, units.filter(unit => unit.status === status).length])),
+      tentativas: store.events("attempts").filter(event => visible.has(event.unit)).length,
+      revisoes: store.events("reviews").filter(event => visible.has(event.unit)).length,
+      cartoesVencidos: store.reviewQueue({ due: true }).length,
+      sessoes: store.studySessions().length,
+    });
+  }));
+}
+
+const apiHandler = {
+  async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname !== "/mcp") return new Response(null, { status: 404 });
+    if (!ctx.auth.scope.includes(scope)) return insufficientScope(ctx.auth, [scope]);
+    const email = ctx.props?.email;
+    if (typeof email !== "string" || !await approvedAccount(email, env)) return unauthorized();
+    const server = new McpServer({ name: "Recall Online", version: "1.0.0" });
+    registerTools(server, env, email);
+    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+    await server.connect(transport);
+    return transport.handleRequest(request);
+  },
+};
+
+export async function mcpFetch(request, env, ctx) {
+  const url = new URL(request.url);
+  if (url.origin !== env.PUBLIC_ORIGIN) return new Response(null, { status: 404, headers });
+  if (url.pathname === "/mcp" && request.headers.has("Origin") && request.headers.get("Origin") !== url.origin) {
+    return new Response(null, { status: 403, headers });
+  }
+  const provider = new OAuthProvider({
+    apiRoute: "/mcp", apiHandler, defaultHandler: { fetch: authorize },
+    authorizeEndpoint: authPath, tokenEndpoint: "/oauth/token", clientRegistrationEndpoint: "/oauth/register",
+    scopesSupported: [scope], requiredScopes: [scope],
+    resourceMetadata: { resource: env.PUBLIC_ORIGIN + "/mcp", authorization_servers: [env.PUBLIC_ORIGIN] },
+    accessTokenTTL: 900, refreshTokenTTL: 604800,
+  });
+  return provider.fetch(request, env, ctx);
+}

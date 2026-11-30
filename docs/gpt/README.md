@@ -1,16 +1,14 @@
 # Conectar o Recall Online a uma IA
 
-O Recall Online prevê um servidor MCP remoto com **Streamable HTTP e OAuth**.
+O Recall Online oferece um servidor MCP remoto com **Streamable HTTP e OAuth**.
 Use a URL HTTPS do domínio onde está sua conta, seguida de `/mcp`.
 
 ```text
 https://recall-online.gmrodrigues.com/mcp
 ```
 
-**Disponibilidade.** O endpoint ainda está em preparação. Estes passos servem
-para configurar os clientes quando o MCP estiver publicado. A configuração dos
-clientes foi conferida na documentação oficial. A conexão com o Recall ainda
-precisa ser testada em cada cliente.
+**Acesso.** Use uma conta autorizada no Recall Online. O consentimento libera
+somente a leitura de planos, cartões vencidos e progresso dessa conta.
 
 ## ChatGPT web
 
