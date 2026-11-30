@@ -1,3 +1,5 @@
+import { isInterfaceRoute, recallInterface } from "./interface.mjs";
+
 const WEEK = 7 * 24 * 60 * 60;
 const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
@@ -124,7 +126,7 @@ async function confirm(request, env) {
   })));
   const unsigned = `${header}.${payload}`;
   const jwt = `${unsigned}.${await sign(unsigned, env)}`;
-  return redirect(result.email === master(env) ? "/admin/approvals" : "/", `__Host-recall=${jwt}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${WEEK}`);
+  return redirect("/", `__Host-recall=${jwt}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${WEEK}`);
 }
 
 async function approvals(request, env, viewer) {
@@ -155,7 +157,7 @@ async function approvals(request, env, viewer) {
 export async function authRoutes(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (!["/", "/login", "/login/confirm", "/logout", "/admin/approvals"].includes(path)) return null;
+  if (!isInterfaceRoute(path) && !["/login", "/login/confirm", "/logout", "/admin/approvals"].includes(path)) return null;
   if (!master(env) || !env.PUBLIC_ORIGIN || (env.LOGIN_JWT_SECRET?.length ?? 0) < 32) {
     return page("Login indisponível", "<p>Tente novamente mais tarde.</p>", 503);
   }
@@ -170,6 +172,10 @@ export async function authRoutes(request, env) {
   if (path === "/admin/approvals" && ["GET", "POST"].includes(request.method)) {
     return approvals(request, env, await session(request, env));
   }
+  if (isInterfaceRoute(path)) {
+    const viewer = await session(request, env);
+    return recallInterface(request, env, viewer, viewer === master(env));
+  }
   if (request.method !== "GET") return page("Método indisponível", "", 405);
   if (path === "/login/confirm") {
     const token = url.searchParams.get("token") ?? "";
@@ -182,12 +188,7 @@ export async function authRoutes(request, env) {
 <input id="email" type="email" name="email" autocomplete="email" required maxlength="254">
 <button>Solicitar link</button></form>`);
   }
-  if (path !== "/") return null;
-  const viewer = await session(request, env);
-  if (!viewer) return redirect("/login");
-  return page("Recall Online", `<p>Você entrou como ${escape(viewer)}.</p>
-${viewer === master(env) ? '<p><a href="/admin/approvals">Autorizar acessos</a></p>' : ""}
-<form method="post" action="/logout"><button>Sair</button></form>`);
+  return null;
 }
 
 export async function remindApprovals(env, scheduledTime) {

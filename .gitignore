@@ -4,3 +4,7 @@ node_modules/
 recall/.write-lock
 
 /web/build/
+
+/online/assets/
+/online/.wrangler/
+/online/wrangler.deploy.json

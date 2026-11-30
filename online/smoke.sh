@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+node online/stage-assets.mjs
 state_dir=$(mktemp -d)
 server_pid=
 trap 'if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi; rm -r "$state_dir"' EXIT

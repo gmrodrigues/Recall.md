@@ -387,3 +387,8 @@ dialog.schedule-wizard, #schedule-preview { width: min(940px, 94vw); max-width: 
 .study-confirm{display:flex;flex-wrap:wrap;gap:8px}.study-confirm p{width:100%}.content-card dd{margin:6px 0 14px;overflow-wrap:anywhere}.content-card dd a{display:block;width:fit-content;margin-top:6px}
 
 .detail-dialog[open]:not(:modal){position:fixed;inset:5vh 0 auto;margin:0 auto;z-index:6;box-shadow:0 12px 48px #0003;overflow:auto}
+
+.recall-online :is([data-page="sessions"], [data-page="schedule"], [data-view-schedule],
+  [data-action="create"], [data-create-status], [data-new-board-phase],
+  [data-deck-create], [data-deck-action]) { display: none; }
+.recall-online nav a.nav-item { text-decoration: none; }

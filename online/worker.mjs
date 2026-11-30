@@ -3,9 +3,15 @@ import { authRoutes, remindApprovals } from "./auth.mjs";
 export default {
   async fetch(request, env) {
     const headers = { "Cache-Control": "no-store" };
-    if (request.method !== "GET" || new URL(request.url).pathname !== "/health") {
+    const path = new URL(request.url).pathname;
+    if (request.method !== "GET" || path !== "/health") {
       try {
-        return await authRoutes(request, env) ?? new Response(null, { status: 404, headers });
+        const response = await authRoutes(request, env);
+        if (response) return response;
+        if (request.method === "GET" && /\.(js|css)$/.test(path) && env.ASSETS) {
+          return env.ASSETS.fetch(request);
+        }
+        return new Response(null, { status: 404, headers });
       } catch {
         return new Response("Recall Online temporariamente indisponível.", { status: 503, headers });
       }

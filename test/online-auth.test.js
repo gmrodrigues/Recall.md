@@ -14,6 +14,7 @@ test("email login, account approval, daily reminder and seven-day session", asyn
     PUBLIC_ORIGIN: origin,
     LOGIN_JWT_SECRET: "test-only-secret-not-used-in-production",
     LOGIN_EMAIL_FROM: "recall@example.com",
+    ASSETS: { async fetch() { return new Response(readFileSync(new URL("../web/index.html", import.meta.url))); } },
     EMAIL: { async send(message) { messages.push(message); } },
     DB: { prepare(sql) { return { bind(...args) {
       const statement = db.prepare(sql);
@@ -48,12 +49,16 @@ test("email login, account approval, daily reminder and seven-day session", asyn
   assert.equal((await request(`/login/confirm?token=${token}`)).status, 200);
   const login = await request("/login/confirm", { token });
   assert.equal(login.status, 303);
+  assert.equal(login.headers.get("Location"), "/");
   const setCookie = login.headers.get("Set-Cookie");
   assert.match(setCookie, /HttpOnly; SameSite=Lax; Max-Age=604800/);
   const masterCookie = setCookie.split(";")[0];
   const claims = JSON.parse(Buffer.from(masterCookie.split(".")[1], "base64url"));
   assert.equal(claims.exp - claims.iat, 604800);
   assert.equal((await request("/login/confirm", { token })).status, 400);
+  assert.match(await (await request("/", null, masterCookie)).text(), /href="\/admin\/approvals"/);
+  assert.equal((await request("/index.html")).status, 303);
+  assert.equal((await request("/api/state")).status, 401);
   assert.match(await (await request("/admin/approvals", null, masterCookie)).text(), /learner@example.com/);
   assert.equal((await request("/admin/approvals", { email: "learner@example.com" }, masterCookie, "https://other.example")).status, 403);
   await request("/admin/approvals", { email: "learner@example.com" }, masterCookie);
@@ -61,7 +66,10 @@ test("email login, account approval, daily reminder and seven-day session", asyn
   const learner = await request("/login/confirm", { token: tokenFrom(messages[2]) });
   const learnerCookie = learner.headers.get("Set-Cookie").split(";")[0];
   assert.equal((await request("/admin/approvals", null, learnerCookie)).status, 403);
-  assert.doesNotMatch(await (await request("/", null, learnerCookie)).text(), /Autorizar acessos|owner@example.com/);
+  const learnerHome = await (await request("/", null, learnerCookie)).text();
+  assert.match(learnerHome, /Quadro de estudos/);
+  assert.doesNotMatch(learnerHome, /\/admin\/approvals|owner@example.com/);
+  assert.deepEqual((await (await request("/api/state", null, learnerCookie)).json()).units, []);
   await worker.scheduled({ scheduledTime: scheduledTime + 86400000 }, env);
   assert.equal(messages.length, 3);
   db.close();
