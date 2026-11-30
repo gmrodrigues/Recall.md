@@ -22,8 +22,8 @@ deployment failure, correct the cause and rerun the workflow.
 
 Set the Environment variable `MASTER_LOGIN` to the administrator's email.
 Set `LOGIN_JWT_SECRET` as a Worker secret using a fresh random value of at least
-32 bytes. Onboard `gmrodrigues.com` for Cloudflare Email Sending so the
-`EMAIL` binding can send from `recall-online@gmrodrigues.com`. Delivery to
+32 bytes. Onboard `recall-online.gmrodrigues.com` for Cloudflare Email Sending so the
+`EMAIL` binding can send from `login@recall-online.gmrodrigues.com`. Delivery to
 arbitrary recipients requires Workers Paid.
 
 Sign-in links expire after 15 minutes and are single-use. The session cookie

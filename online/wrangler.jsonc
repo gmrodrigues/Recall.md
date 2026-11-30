@@ -20,13 +20,13 @@
   ],
   "vars": {
     "PUBLIC_ORIGIN": "https://recall-online.gmrodrigues.com",
-    "LOGIN_EMAIL_FROM": "recall-online@gmrodrigues.com"
+    "LOGIN_EMAIL_FROM": "login@recall-online.gmrodrigues.com"
   },
   "send_email": [
     {
       "name": "EMAIL",
       "allowed_sender_addresses": [
-        "recall-online@gmrodrigues.com"
+        "login@recall-online.gmrodrigues.com"
       ]
     }
   ],
