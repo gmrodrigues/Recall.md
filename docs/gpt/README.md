@@ -7,8 +7,7 @@ Use a URL HTTPS do domínio onde está sua conta, seguida de `/mcp`.
 https://recall-online.gmrodrigues.com/mcp
 ```
 
-**Acesso.** Use uma conta autorizada no Recall Online. O consentimento libera
-somente a leitura de planos, cartões vencidos e progresso dessa conta.
+**Acesso.** Use uma conta autorizada no Recall Online. O consentimento de leitura libera planos, cartões vencidos e progresso dessa conta. Para cadastrar material, a ferramenta `importar_material` pede uma autorização separada.
 
 ## ChatGPT web
 
@@ -92,8 +91,7 @@ no navegador. Este procedimento é para o Gemini CLI.
 ## Verificar a conexão
 
 Depois de autorizar, peça à IA para listar seus planos ou mostrar os cartões
-vencidos. O piloto oferece leitura dos planos, cartões e progresso da conta
-autorizada. Se o cliente exigir um ID OAuth pré-cadastrado, obtenha-o com o
+vencidos. A integração oferece leitura e importação de material na conta autorizada. Para cadastrar uma formação, peça que o cliente use `importar_material` com o nome do plano e seus módulos. Cada módulo vira uma ficha com questões e cartões. Ao repetir um lote, mantenha o mesmo `request_id`. Se o cliente exigir um ID OAuth pré-cadastrado, obtenha-o com o
 administrador do Recall. Faça a autorização pelo navegador e mantenha as
 credenciais fora da conversa e dos arquivos compartilhados.
 

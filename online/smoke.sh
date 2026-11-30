@@ -76,12 +76,14 @@ const publicInitialize = await anonymousRpc("initialize", {
 });
 assert.equal(publicInitialize.status, 200, await publicInitialize.clone().text());
 const publicList = await (await anonymousRpc("tools/list")).json();
-assert.equal(publicList.result.tools.length, 3);
+assert.equal(publicList.result.tools.length, 4);
 for (const tool of publicList.result.tools) {
-  assert.deepEqual(tool._meta.securitySchemes, [{ type: "oauth2", scopes: ["study:read"] }]);
-  const { result } = await (await anonymousRpc("tools/call", { name: tool.name, arguments: {} })).json();
+  const isWrite = tool.name === "importar_material";
+  assert.deepEqual(tool._meta.securitySchemes, [{ type: "oauth2", scopes: [isWrite ? "study:write" : "study:read"] }]);
+  const args = isWrite ? { request_id: "public-denied", plan: "Plano anônimo" } : {};
+  const { result } = await (await anonymousRpc("tools/call", { name: tool.name, arguments: args })).json();
   assert.equal(result.isError, true);
-  assert.match(result._meta["mcp/www_authenticate"][0], /study:read/);
+  assert.match(result._meta["mcp/www_authenticate"][0], isWrite ? /study:write/ : /study:read/);
   assert.equal(result.structuredContent, undefined);
 }
 const oauth = await (await fetch(origin + "/.well-known/oauth-authorization-server")).json();
@@ -97,7 +99,7 @@ const chatgptTools = await fetch(resource, {
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
 });
 assert.equal(chatgptTools.headers.get("Access-Control-Allow-Origin"), "https://chatgpt.com");
-assert.equal((await chatgptTools.json()).result.tools.length, 3);
+assert.equal((await chatgptTools.json()).result.tools.length, 4);
 const redirectUri = "http://127.0.0.1:18181/callback";
 const registration = await fetch(oauth.registration_endpoint, {
   method: "POST", headers: { "Content-Type": "application/json" },
@@ -119,29 +121,31 @@ assert.equal(anonymousConsent.status, 303);
 assert.match(anonymousConsent.headers.get("Location"), /^\/login\?oauth=/);
 const invalidAccount = await fetch(authUrl, { headers: { Cookie: cookie("learner@example.test") }, redirect: "manual" });
 assert.equal(invalidAccount.status, 303);
-const received = await fetch(authUrl, { headers: { Cookie: cookie("owner@example.test") } });
-assert.equal(received.status, 200, await received.clone().text());
-const html = await received.text();
-const handle = html.match(/name="handle" value="([^"]+)"/)[1];
-const cookies = [cookie("owner@example.test"), ...received.headers.getSetCookie().map(value => value.split(";")[0])].join("; ");
-const consent = await fetch(oauth.authorization_endpoint, {
-  method: "POST", redirect: "manual", headers: { Cookie: cookies, Origin: origin },
-  body: new URLSearchParams({ handle, decision: "approve" }),
-});
-assert.equal(consent.status, 303, await consent.clone().text());
-const callback = new URL(consent.headers.get("Location"));
-assert.equal(callback.searchParams.get("state"), "local-test-state");
-const code = callback.searchParams.get("code");
-assert.ok(code);
-const exchange = params => fetch(oauth.token_endpoint, {
-  method: "POST",
-  body: new URLSearchParams({ client_id, ...params }),
-});
-const tokenResponse = await exchange({
-  grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier, resource,
-});
-assert.equal(tokenResponse.status, 200, await tokenResponse.clone().text());
-const { access_token, refresh_token } = await tokenResponse.json();
+async function getGrant(url) {
+  const received = await fetch(url, { headers: { Cookie: cookie("owner@example.test") } });
+  assert.equal(received.status, 200, await received.clone().text());
+  const html = await received.text();
+  const handle = html.match(/name="handle" value="([^"]+)"/)[1];
+  const cookies = [cookie("owner@example.test"), ...received.headers.getSetCookie().map(value => value.split(";")[0])].join("; ");
+  const consent = await fetch(oauth.authorization_endpoint, {
+    method: "POST", redirect: "manual", headers: { Cookie: cookies, Origin: origin },
+    body: new URLSearchParams({ handle, decision: "approve" }),
+  });
+  assert.equal(consent.status, 303, await consent.clone().text());
+  const callback = new URL(consent.headers.get("Location"));
+  assert.equal(callback.searchParams.get("state"), "local-test-state");
+  const code = callback.searchParams.get("code");
+  assert.ok(code);
+  const tokenResponse = await fetch(oauth.token_endpoint, {
+    method: "POST",
+    body: new URLSearchParams({
+      client_id, grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier, resource,
+    }),
+  });
+  assert.equal(tokenResponse.status, 200, await tokenResponse.clone().text());
+  return { ...await tokenResponse.json(), consent: html };
+}
+const { access_token, refresh_token } = await getGrant(authUrl);
 assert.ok(refresh_token);
 const rpc = (method, params, token = access_token) => fetch(resource, {
   method: "POST",
@@ -152,18 +156,53 @@ const rpc = (method, params, token = access_token) => fetch(resource, {
 const initialize = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
 assert.equal(initialize.status, 200, await initialize.clone().text());
 const listed = await (await rpc("tools/list")).json();
-assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo"]);
+assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo", "importar_material"]);
 assert.deepEqual(listed.result.tools[0]._meta.securitySchemes[0].scopes, ["study:read"]);
 for (const name of ["listar_planos", "cartoes_vencidos", "progresso_estudo"]) {
   const call = await (await rpc("tools/call", { name, arguments: {} })).json();
   assert.ok(call.result.structuredContent, JSON.stringify(call));
   assert.equal(call.result.structuredContent.fichas ?? call.result.structuredContent.items.length, 0);
 }
+const input = {
+  request_id: "godot-module-01",
+  plan: "Godot piloto",
+  modules: [{
+    title: "Cenas e nós",
+    questions: [{ type: "choice", prompt: "Qual tipo integra a árvore?", options: ["Node", "Resource"], answer: 0 }],
+    cards: [{ front: "O que representa uma cena empacotada?", back: "PackedScene" }],
+  }],
+};
+const deniedWrite = await (await rpc("tools/call", { name: "importar_material", arguments: input })).json();
+assert.equal(deniedWrite.result.isError, true);
+assert.match(deniedWrite.result._meta["mcp/www_authenticate"][0], /study:write/);
+const writeUrl = new URL(authUrl);
+writeUrl.searchParams.set("scope", "study:write");
+const writeGrant = await getGrant(writeUrl);
+assert.match(writeGrant.consent, /Criar planos e fichas/);
+assert.equal(writeGrant.scope, "study:write");
+const imported = await (await rpc("tools/call", { name: "importar_material", arguments: input }, writeGrant.access_token)).json();
+assert.equal(imported.result.structuredContent.cards, 1, JSON.stringify(imported));
+const replay = await (await rpc("tools/call", { name: "importar_material", arguments: input }, writeGrant.access_token)).json();
+assert.equal(replay.result.structuredContent.replay, true);
+const deniedRead = await (await rpc("tools/call", { name: "listar_planos", arguments: {} }, writeGrant.access_token)).json();
+assert.equal(deniedRead.result.isError, true);
+const rejected = await (await rpc("tools/call", { name: "importar_material", arguments: {
+  request_id: "atomic", plan: "Plano que não deve existir", modules: [{ title: "Não gravar" }],
+  additions: [{ unit_id: "RCL-999", cards: [{ front: "Frente", back: "Verso" }] }],
+} }, writeGrant.access_token)).json();
+assert.equal(rejected.result.isError, true);
+const finalState = await (await fetch(local + "/api/state", { headers: { Cookie: cookie("owner@example.test") } })).json();
+assert.equal(finalState.units.length, 1);
+assert.equal(finalState.cards.length, 1);
+assert.deepEqual(finalState.decks.map(deck => deck.name), ["Godot piloto"]);
+const otherState = await (await fetch(local + "/api/state", { headers: { Cookie: cookie("learner@example.test") } })).json();
+assert.equal(otherState.units.length, 1);
+assert.equal(otherState.units[0].title, "Ficha de teste");
 assert.equal((await rpc("tools/list", undefined, "invalid")).status, 401);
 const revoked = await fetch(oauth.revocation_endpoint, {
   method: "POST", body: new URLSearchParams({ client_id, token: refresh_token, token_type_hint: "refresh_token" }),
 });
 assert.equal(revoked.status, 200, await revoked.clone().text());
 assert.equal((await rpc("tools/list")).status, 401);
-console.log("OAuth PKCE, MCP tools, account isolation and revocation passed.");
+console.log("OAuth PKCE, read/write scopes, atomic import, idempotency, isolation and revocation passed.");
 JS
