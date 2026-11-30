@@ -86,6 +86,18 @@ for (const tool of publicList.result.tools) {
 }
 const oauth = await (await fetch(origin + "/.well-known/oauth-authorization-server")).json();
 assert.ok(oauth.code_challenge_methods_supported.includes("S256"));
+assert.equal(oauth.client_id_metadata_document_supported, true);
+const cors = await fetch(resource, { method: "OPTIONS", headers: { Origin: "https://chatgpt.com",
+  "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" } });
+assert.equal(cors.status, 204);
+assert.equal(cors.headers.get("Access-Control-Allow-Origin"), "https://chatgpt.com");
+assert.equal((await fetch(resource, { headers: { Origin: "https://other.example" } })).status, 403);
+const chatgptTools = await fetch(resource, {
+  method: "POST", headers: { Origin: "https://chatgpt.com", "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+});
+assert.equal(chatgptTools.headers.get("Access-Control-Allow-Origin"), "https://chatgpt.com");
+assert.equal((await chatgptTools.json()).result.tools.length, 3);
 const redirectUri = "http://127.0.0.1:18181/callback";
 const registration = await fetch(oauth.registration_endpoint, {
   method: "POST", headers: { "Content-Type": "application/json" },

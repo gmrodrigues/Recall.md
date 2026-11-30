@@ -14,7 +14,7 @@ somente a leitura de planos, cartões vencidos e progresso dessa conta.
 
 1. Abra **Plugins**, clique em **+** e selecione **Add custom MCP server**.
 2. Dê o nome **Recall Online**, informe a URL e selecione **OAuth or no authentication**. O ChatGPT consegue descobrir as ferramentas antes do login. Cada consulta ao Recall continua exigindo OAuth.
-3. Mantenha o ícone padrão e escolha **Create as a plugin** e instale o plugin pessoal.
+3. Se houver escolha de registro OAuth, selecione **CIMD**. Mantenha o ícone padrão e escolha **Create as a plugin** e instale o plugin pessoal.
 4. Entre na sua conta do Recall e autorize o acesso quando solicitado.
 5. Em uma nova conversa, digite `@`, selecione o Recall e peça para listar seus
    planos de estudo.

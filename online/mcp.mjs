@@ -184,21 +184,42 @@ const apiHandler = {
   },
 };
 
+function withChatGPTCors(response, origin) {
+  if (!origin) return response;
+  const cors = new Response(response.body, response);
+  cors.headers.set("Access-Control-Allow-Origin", origin);
+  cors.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
+  cors.headers.append("Vary", "Origin");
+  return cors;
+}
+
 export async function mcpFetch(request, env, ctx) {
   const url = new URL(request.url);
   if (url.origin !== env.PUBLIC_ORIGIN) return new Response(null, { status: 404, headers });
-  if (url.pathname === "/mcp" && request.headers.has("Origin") && request.headers.get("Origin") !== url.origin) {
+  const origin = request.headers.get("Origin");
+  const publicApi = url.pathname === "/mcp" || url.pathname === "/oauth/register"
+    || url.pathname === "/oauth/token" || url.pathname.startsWith("/.well-known/oauth-");
+  const chatGPTOrigin = publicApi && origin === "https://chatgpt.com" ? origin : null;
+  if (url.pathname === "/mcp" && origin && origin !== url.origin && !chatGPTOrigin) {
     return new Response(null, { status: 403, headers });
+  }
+  if (request.method === "OPTIONS" && chatGPTOrigin) {
+    return withChatGPTCors(new Response(null, { status: 204, headers: {
+      ...headers,
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version, MCP-Session-Id",
+    } }), chatGPTOrigin);
   }
   if (url.pathname === "/mcp" && request.method === "POST" && !request.headers.has("Authorization")
     && request.headers.get("Content-Type")?.startsWith("application/json")) {
     const message = await publicMessage(request);
-    if (message) return serveMcp(request, env, null, message);
+    if (message) return withChatGPTCors(await serveMcp(request, env, null, message), chatGPTOrigin);
   }
   const provider = new OAuthProvider({
     apiRoute: "/mcp", apiHandler, defaultHandler: { fetch: authorize },
     authorizeEndpoint: authPath, tokenEndpoint: "/oauth/token", clientRegistrationEndpoint: "/oauth/register",
     scopesSupported: [scope], requiredScopes: [scope],
+    clientIdMetadataDocumentEnabled: true,
     resourceMetadata: { resource: env.PUBLIC_ORIGIN + "/mcp", authorization_servers: [env.PUBLIC_ORIGIN] },
     accessTokenTTL: 900, refreshTokenTTL: 604800,
   });
@@ -210,5 +231,5 @@ export async function mcpFetch(request, env, ctx) {
     guide.headers.set("WWW-Authenticate", response.headers.get("WWW-Authenticate"));
     return guide;
   }
-  return response;
+  return withChatGPTCors(response, chatGPTOrigin);
 }
