@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { approvedAccount, escape, page, redirect, session } from "./auth.mjs";
+import { oauthStorage } from "./oauth-storage.mjs";
 import { withWorkspace } from "./workspace.mjs";
 
 const scope = "study:read";
@@ -154,5 +155,13 @@ export async function mcpFetch(request, env, ctx) {
     resourceMetadata: { resource: env.PUBLIC_ORIGIN + "/mcp", authorization_servers: [env.PUBLIC_ORIGIN] },
     accessTokenTTL: 900, refreshTokenTTL: 604800,
   });
-  return provider.fetch(request, env, ctx);
+  const response = await provider.fetch(request, { ...env, OAUTH_KV: oauthStorage(env.DB) }, ctx);
+  if (url.pathname === "/mcp" && request.method === "GET" && response.status === 401
+    && request.headers.get("Accept")?.includes("text/html")) {
+    const guide = page("Conectar uma IA ao Recall Online",
+      '<p>Este endereço é um endpoint MCP. Adicione-o a um cliente MCP compatível e entre com sua conta do Recall usando OAuth.</p><p><a href="/docs/gpt">Ver o guia de conexão</a></p>', 401);
+    guide.headers.set("WWW-Authenticate", response.headers.get("WWW-Authenticate"));
+    return guide;
+  }
+  return response;
 }

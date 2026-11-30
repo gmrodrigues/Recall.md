@@ -43,11 +43,5 @@
   },
   "compatibility_flags": [
     "nodejs_compat"
-  ],
-  "kv_namespaces": [
-    {
-      "binding": "OAUTH_KV",
-      "id": "00000000000000000000000000000000"
-    }
   ]
 }

@@ -205,6 +205,7 @@ export async function remindApprovals(env, scheduledTime) {
   if (!master(env)) return;
   await env.DB.prepare("DELETE FROM login_links WHERE expires_at <= ?").bind(now()).run();
   await env.DB.prepare("DELETE FROM oauth_continuations WHERE expires_at <= ?").bind(now()).run();
+  await env.DB.prepare("DELETE FROM oauth_storage WHERE expires_at <= ?").bind(now()).run();
   const pending = await env.DB.prepare(`SELECT count(*) AS total FROM accounts
     WHERE approved_at IS NULL AND email <> ?`).bind(master(env)).first();
   if (!pending.total) return;
