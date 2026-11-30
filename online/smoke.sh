@@ -27,5 +27,5 @@ const request = new Request("https://example.test/health");
 const reply = await worker.fetch(request, { DB: { prepare() { throw new Error("D1"); } } });
 assert.equal(reply.status, 503);
 assert.deepEqual(await reply.json(), { d1: "unavailable" });
-assert.equal((await worker.fetch(new Request("https://example.test/"), {})).status, 404);
+assert.equal((await worker.fetch(new Request("https://example.test/missing"), {})).status, 404);
 JS

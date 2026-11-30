@@ -29,6 +29,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RECALL_D1_DATABASE_ID: ${{ vars.RECALL_D1_DATABASE_ID }}
+          MASTER_LOGIN: ${{ vars.MASTER_LOGIN }}
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
           : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare API token}"
@@ -38,9 +39,10 @@ jobs:
           if (!id || !/^[a-f0-9-]{36}$/i.test(id) || /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(id)) {
             throw new Error("Invalid RECALL_D1_DATABASE_ID");
           }
+          if (!process.env.MASTER_LOGIN) throw new Error("Missing MASTER_LOGIN");
           const config = JSON.parse(readFileSync("online/wrangler.jsonc", "utf8"));
           config.d1_databases[0].database_id = id;
-          config.vars = { DEPLOY_SHA: process.env.GITHUB_SHA };
+          config.vars = { ...config.vars, MASTER_LOGIN: process.env.MASTER_LOGIN, DEPLOY_SHA: process.env.GITHUB_SHA };
           writeFileSync("online/wrangler.deploy.json", JSON.stringify(config));
           JS
           npx --no-install wrangler d1 migrations apply DB --remote --config online/wrangler.deploy.json

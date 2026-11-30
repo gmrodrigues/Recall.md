@@ -5,7 +5,10 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "recall-online.gmrodrigues.com", "custom_domain": true }
+    {
+      "pattern": "recall-online.gmrodrigues.com",
+      "custom_domain": true
+    }
   ],
   "d1_databases": [
     {
@@ -14,5 +17,22 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://recall-online.gmrodrigues.com",
+    "LOGIN_EMAIL_FROM": "recall-online@gmrodrigues.com"
+  },
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": [
+        "recall-online@gmrodrigues.com"
+      ]
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "0 12 * * *"
+    ]
+  }
 }
