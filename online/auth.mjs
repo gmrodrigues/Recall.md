@@ -25,14 +25,14 @@ li{overflow-wrap:anywhere;margin-bottom:1rem}a{color:#214a98}
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
+      "Referrer-Policy": "strict-origin",
       "X-Frame-Options": "DENY",
     },
   });
 }
 
 function redirect(path, cookie) {
-  const headers = new Headers({ Location: path, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  const headers = new Headers({ Location: path, "Cache-Control": "no-store", "Referrer-Policy": "strict-origin" });
   if (cookie) headers.set("Set-Cookie", cookie);
   return new Response(null, { status: 303, headers });
 }

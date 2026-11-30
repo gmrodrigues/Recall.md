@@ -31,7 +31,10 @@ test("email login, account approval, daily reminder and seven-day session", asyn
   }), env);
   const tokenFrom = message => new URL(message.text.split("\n").at(-1)).searchParams.get("token");
 
-  assert.equal((await request("/login")).status, 200);
+  const loginPage = await request("/login");
+  assert.equal(loginPage.status, 200);
+  assert.equal(loginPage.headers.get("Referrer-Policy"), "strict-origin");
+  assert.equal((await request("/login", { email: "learner@example.com" }, null, "https://other.example")).status, 403);
   await request("/login", { email: "learner@example.com" });
   assert.equal(messages.length, 0);
   const scheduledTime = Date.parse("2026-11-30T12:00:00Z");
