@@ -67,6 +67,23 @@ const metadataUrl = discovery.headers.get("WWW-Authenticate").match(/resource_me
 const metadata = await (await fetch(metadataUrl)).json();
 assert.equal(metadata.resource, resource);
 assert.deepEqual(metadata.authorization_servers, [origin]);
+const anonymousRpc = (method, params) => fetch(resource, {
+  method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+});
+const publicInitialize = await anonymousRpc("initialize", {
+  protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "public smoke", version: "1" },
+});
+assert.equal(publicInitialize.status, 200, await publicInitialize.clone().text());
+const publicList = await (await anonymousRpc("tools/list")).json();
+assert.equal(publicList.result.tools.length, 3);
+for (const tool of publicList.result.tools) {
+  assert.deepEqual(tool._meta.securitySchemes, [{ type: "oauth2", scopes: ["study:read"] }]);
+  const { result } = await (await anonymousRpc("tools/call", { name: tool.name, arguments: {} })).json();
+  assert.equal(result.isError, true);
+  assert.match(result._meta["mcp/www_authenticate"][0], /study:read/);
+  assert.equal(result.structuredContent, undefined);
+}
 const oauth = await (await fetch(origin + "/.well-known/oauth-authorization-server")).json();
 assert.ok(oauth.code_challenge_methods_supported.includes("S256"));
 const redirectUri = "http://127.0.0.1:18181/callback";

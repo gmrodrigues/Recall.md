@@ -88,13 +88,22 @@ ${client.redirectIsLoopback ? "<p>Continue apenas se tiver iniciado a conexão e
 }
 
 function registerTools(server, env, email) {
+  const read = run => {
+    if (email) return withWorkspace(env.DB, email, run);
+    const metadata = env.PUBLIC_ORIGIN + "/.well-known/oauth-protected-resource/mcp";
+    return {
+      isError: true,
+      content: [{ type: "text", text: "Autorize sua conta do Recall Online para consultar seus dados." }],
+      _meta: { "mcp/www_authenticate": [`Bearer resource_metadata="${metadata}", scope="${scope}"`] },
+    };
+  };
   const pagination = {
     limit: z.number().int().min(1).max(50).optional(),
     offset: z.number().int().min(0).max(100000).optional(),
   };
   function list(name, config, records) {
     server.registerTool(name, { ...toolsMeta, ...config, inputSchema: pagination },
-      ({ limit = 20, offset = 0 }) => withWorkspace(env.DB, email, store => {
+      ({ limit = 20, offset = 0 }) => read(store => {
         const items = records(store);
         const page = items.slice(offset, offset + limit);
         return result({ items: page, nextOffset: offset + page.length < items.length ? offset + page.length : null });
@@ -113,7 +122,7 @@ function registerTools(server, env, email) {
     ...toolsMeta, title: "Consultar progresso de estudo",
     description: "Resume fichas por status, tentativas, revisões e sessões da conta autorizada.",
     inputSchema: {},
-  }, () => withWorkspace(env.DB, email, store => {
+  }, () => read(store => {
     const units = store.list();
     const visible = new Set(units.map(unit => unit.id));
     return result({
@@ -128,17 +137,50 @@ function registerTools(server, env, email) {
   }));
 }
 
+async function serveMcp(request, env, email, message) {
+  const server = new McpServer({ name: "Recall Online", version: "1.0.0" });
+  registerTools(server, env, email);
+  const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+  await server.connect(transport);
+  const response = await transport.handleRequest(request, message ? { parsedBody: message } : undefined);
+  const uncached = new Response(response.body, response);
+  uncached.headers.set("Cache-Control", "no-store");
+  return uncached;
+}
+
+const publicMethods = new Set(["initialize", "notifications/initialized", "ping", "tools/list", "tools/call"]);
+
+async function publicMessage(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder();
+  let size = 0;
+  let raw = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 16384) {
+        await reader.cancel();
+        return null;
+      }
+      raw += decoder.decode(value, { stream: true });
+    }
+    const message = JSON.parse(raw + decoder.decode());
+    return message?.jsonrpc === "2.0" && publicMethods.has(message.method) ? message : null;
+  } catch {
+    return null;
+  }
+}
+
 const apiHandler = {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname !== "/mcp") return new Response(null, { status: 404 });
     if (!ctx.auth.scope.includes(scope)) return insufficientScope(ctx.auth, [scope]);
     const email = ctx.props?.email;
     if (typeof email !== "string" || !await approvedAccount(email, env)) return unauthorized();
-    const server = new McpServer({ name: "Recall Online", version: "1.0.0" });
-    registerTools(server, env, email);
-    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-    await server.connect(transport);
-    return transport.handleRequest(request);
+    return serveMcp(request, env, email);
   },
 };
 
@@ -147,6 +189,11 @@ export async function mcpFetch(request, env, ctx) {
   if (url.origin !== env.PUBLIC_ORIGIN) return new Response(null, { status: 404, headers });
   if (url.pathname === "/mcp" && request.headers.has("Origin") && request.headers.get("Origin") !== url.origin) {
     return new Response(null, { status: 403, headers });
+  }
+  if (url.pathname === "/mcp" && request.method === "POST" && !request.headers.has("Authorization")
+    && request.headers.get("Content-Type")?.startsWith("application/json")) {
+    const message = await publicMessage(request);
+    if (message) return serveMcp(request, env, null, message);
   }
   const provider = new OAuthProvider({
     apiRoute: "/mcp", apiHandler, defaultHandler: { fetch: authorize },
