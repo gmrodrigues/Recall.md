@@ -20,6 +20,11 @@ if ! curl -fsS --retry 15 --retry-connrefused --retry-delay 1 --max-time 5 \
   cat "$state_dir/server.log"
   exit 1
 fi
+curl -fsS "http://127.0.0.1:$port/docs" -o "$state_dir/docs.html"
+curl -fsS "http://127.0.0.1:$port/docs/gpt" -o "$state_dir/gpt.html"
+grep -q 'href="/docs/gpt"' "$state_dir/docs.html"
+grep -q '<h2>ChatGPT web</h2>' "$state_dir/gpt.html"
+
 node --input-type=module - "$state_dir/health.json" <<'JS'
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";

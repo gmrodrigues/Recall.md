@@ -1,0 +1,22 @@
+:root {
+  color-scheme: light dark;
+  font: 100%/1.65 system-ui, sans-serif;
+}
+body {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+nav {
+  display: flex;
+  gap: 1.25rem;
+  padding-block-end: 1rem;
+  border-bottom: 1px solid GrayText;
+}
+pre {
+  padding: 1rem;
+  border: 1px solid GrayText;
+  border-radius: .5rem;
+  overflow: auto;
+}
+p, li { overflow-wrap: anywhere; }

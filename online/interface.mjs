@@ -18,7 +18,7 @@ export async function recallInterface(request, env, viewer, admin) {
   const adminLink = admin ? '<a class="nav-item" href="/admin/approvals"><span>✓</span> Autorizações</a>' : "";
   return new Response(html
     .replace("<body>", '<body class="recall-online">')
-    .replace("</nav>", `${adminLink}</nav>`)
+    .replace("</nav>", `${adminLink}<a class="nav-item" href="/docs">Documentação</a></nav>`)
     .replace("APRENDIZAGEM LOCAL", "APRENDIZAGEM ONLINE")
     .replace("Arquivos Markdown locais", '<form method="post" action="/logout"><button class="button secondary">Sair</button></form>')
     .replace("> Local</span>", "> Online</span>"), {

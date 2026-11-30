@@ -1,0 +1,105 @@
+# Conectar o Recall Online a uma IA
+
+O Recall Online prevê um servidor MCP remoto com **Streamable HTTP e OAuth**.
+Use a URL HTTPS do domínio onde está sua conta, seguida de `/mcp`.
+
+```text
+https://recall-online.gmrodrigues.com/mcp
+```
+
+**Disponibilidade.** O endpoint ainda está em preparação. Estes passos servem
+para configurar os clientes quando o MCP estiver publicado. A configuração dos
+clientes foi conferida na documentação oficial. A conexão com o Recall ainda
+precisa ser testada em cada cliente.
+
+## ChatGPT web
+
+1. Abra **Plugins**, clique em **+** e selecione **Add custom MCP server**.
+2. Dê o nome **Recall Online**, informe a URL e selecione **OAuth**.
+3. Escolha **Create as a plugin** e instale o plugin pessoal.
+4. Entre na sua conta do Recall e autorize o acesso quando solicitado.
+5. Em uma nova conversa, digite `@`, selecione o Recall e peça para listar seus
+   planos de estudo.
+
+A instalação pessoal é suficiente para o piloto. A publicação no diretório
+público é opcional. Em um workspace gerenciado, a opção depende das permissões
+definidas pelo administrador. [Guia do ChatGPT](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+
+## Codex CLI
+
+```sh
+codex mcp add recall-online --url https://recall-online.gmrodrigues.com/mcp
+codex mcp login recall-online
+codex mcp list
+```
+
+Autorize a conta no navegador quando solicitado e inicie uma sessão do Codex
+para usar as ferramentas. [Guia MCP do Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+
+## Claude web e desktop
+
+1. Abra **Customize → Connectors** e inicie a adição de um conector **Custom → Web**.
+2. Informe o nome **Recall Online** e a URL MCP. Revise a autenticação OAuth
+   detectada e conclua a configuração.
+3. Conecte sua conta e habilite o conector na conversa.
+
+Em Team e Enterprise, o conector pode precisar ser adicionado primeiro nas
+configurações da organização. [Guia de conectores do Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+
+## Claude Code
+
+```sh
+claude mcp add --transport http recall-online https://recall-online.gmrodrigues.com/mcp
+```
+
+Dentro do Claude Code, abra `/mcp`, selecione o Recall e autorize a conexão
+quando solicitado. [Guia MCP do Claude Code](https://code.claude.com/docs/en/mcp)
+
+## GitHub Copilot no VS Code
+
+Abra **MCP: Add Server** na paleta de comandos. Selecione **HTTP**, informe a
+URL e use `recall-online` como identificador. Escolha uma configuração pessoal
+para usar a mesma conexão em vários projetos. Siga o fluxo no navegador quando
+o VS Code pedir autenticação. [Guia MCP do VS Code](https://code.visualstudio.com/docs/agent-customization/mcp-servers)
+
+## Cursor
+
+Adicione o servidor ao `~/.cursor/mcp.json` ou ao `.cursor/mcp.json` do
+projeto. Se já existir uma configuração, acrescente apenas a entrada
+`recall-online` ao objeto `mcpServers`.
+
+```json
+{
+  "mcpServers": {
+    "recall-online": {
+      "url": "https://recall-online.gmrodrigues.com/mcp"
+    }
+  }
+}
+```
+
+Abra **Customize → MCPs** e siga a solicitação de autorização.
+[Guia MCP do Cursor](https://cursor.com/docs/mcp)
+
+## Gemini CLI
+
+```sh
+gemini mcp add recall-online https://recall-online.gmrodrigues.com/mcp --transport http --scope user
+```
+
+Dentro do Gemini CLI, use `/mcp auth recall-online` e conclua a autorização
+no navegador. Este procedimento é para o Gemini CLI.
+[Guia MCP do Gemini CLI](https://geminicli.com/docs/tools/mcp-server/)
+
+## Verificar a conexão
+
+Depois de autorizar, peça à IA para listar seus planos ou mostrar os cartões
+vencidos. O piloto oferece leitura dos planos, cartões e progresso da conta
+autorizada. Se o cliente exigir um ID OAuth pré-cadastrado, obtenha-o com o
+administrador do Recall. Faça a autorização pelo navegador e mantenha as
+credenciais fora da conversa e dos arquivos compartilhados.
+
+Para outro cliente MCP, procure uma opção de servidor remoto **Streamable HTTP**
+com **OAuth** e use o mesmo endereço. A compatibilidade depende de como o cliente
+descobre e registra o OAuth. Confirme o login e uma consulta antes de considerar
+o cliente validado.

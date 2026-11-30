@@ -4,6 +4,14 @@ export default {
   async fetch(request, env) {
     const headers = { "Cache-Control": "no-store" };
     const path = new URL(request.url).pathname;
+    if (request.method === "GET" && ["/docs", "/docs/", "/docs/gpt", "/docs/gpt/"].includes(path)) {
+      const file = path.startsWith("/docs/gpt") ? "/docs/gpt.html" : "/docs/index.html";
+      const asset = await env.ASSETS.fetch(new URL(file, request.url).href);
+      const docs = new Response(asset.body, asset);
+      docs.headers.set("Content-Security-Policy", "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+      docs.headers.set("X-Content-Type-Options", "nosniff");
+      return docs;
+    }
     if (request.method !== "GET" || path !== "/health") {
       try {
         const response = await authRoutes(request, env);
