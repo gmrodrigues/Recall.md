@@ -41,10 +41,10 @@ class Workspace extends Store {
     this.put("unit", data.id, { ...data, file, description, version: crypto.randomUUID() });
   }
 
-  validateUnit(input, id) {
+  previewUnit(run) {
     const records = this.records;
     this.records = new Map(records);
-    try { this.save(input, id); }
+    try { return run(); }
     finally { this.records = records; }
   }
 

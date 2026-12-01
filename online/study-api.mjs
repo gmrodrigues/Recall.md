@@ -93,12 +93,14 @@ function unitRoute(store, request, parts, body) {
   return null;
 }
 
-export async function studyApi(request, env, owner) {
+export async function studyApi(request, env, owner, { prefix = "", guard, propose } = {}) {
   if (!owner) return json({ error: "Entre novamente para acessar o Recall." }, 401);
   try {
     const url = new URL(request.url);
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    const path = url.pathname.slice(prefix.length);
+    const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
     const [, collection, id, action] = parts;
+    ensure(!guard || request.method === "GET" || propose, "Operação indisponível no modo tutor.", 403);
     let body = {};
     if (request.method !== "GET") {
       ensure(request.headers.get("Content-Type")?.startsWith("application/json"), "Use application/json.", 415);
@@ -118,9 +120,10 @@ export async function studyApi(request, env, owner) {
       catch { throw new RecallError("JSON inválido."); }
       ensure(body && typeof body === "object" && !Array.isArray(body), "JSON inválido.");
     }
+    if (propose && request.method !== "GET") return json(await propose(parts, body), 202);
     const response = await withWorkspace(env.DB, owner, store => {
       const method = request.method;
-      if (method === "GET" && url.pathname === "/api/state") return json(studyState(store));
+      if (method === "GET" && path === "/api/state") return json(studyState(store));
       if (collection === "schedule") return scheduleRoute(store, request, url, body, parts) ?? json({ error: "Operação indisponível." }, 404);
       if (collection === "units") return unitRoute(store, request, parts, body) ?? json({ error: "Operação indisponível." }, 404);
       if (collection === "sessions") {
@@ -133,13 +136,13 @@ export async function studyApi(request, env, owner) {
           return json(session);
         }
       }
-      if (method === "POST" && url.pathname === "/api/decks") return json(store.changeDeck(body));
+      if (method === "POST" && path === "/api/decks") return json(store.changeDeck(body));
       if (method === "POST" && url.pathname === "/api/material/progress") return json(progress(store).save(body.entries));
       if (method === "POST" && collection === "attempts" && action === "assess") {
         return json(store.assess(id, body.question, body.correct), 201);
       }
       return json({ error: "Operação indisponível." }, 404);
-    });
+    }, guard);
     if (request.method !== "GET" && response.ok) response.headers.set("X-Recall-Transaction-At", String(Date.now()));
     return response;
   } catch (error) {

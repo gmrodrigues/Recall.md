@@ -30,6 +30,8 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker from "./online/worker.mjs";
+import { JSDOM } from "jsdom";
+import { runApp } from "./test/run-web-app.js";
 
 assert.deepEqual(JSON.parse(readFileSync(process.argv[2], "utf8")), { sha: "local", d1: "ok" });
 const request = new Request("https://example.test/health");
@@ -312,6 +314,60 @@ assert.equal((await tutorRequest(openTutorInvite, owner, {})).status, 404);
 const [reopened] = (await tutorCall("listar_pupilos", {})).structuredContent.items;
 assert.equal(reopened.pupilo, learner);
 assert.notEqual(reopened.vinculo_id, vinculo_id);
+const scoped = "/tutoria/pupilo/" + reopened.vinculo_id;
+const scopedApi = (email, path, method = "GET", body) => fetch(origin + scoped + "/api" + path, {
+  method, headers: { Cookie: cookie(email), Origin: origin, "Content-Type": "application/json" },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+const tutorHtml = await (await tutorRequest(scoped + "/quadro", owner)).text();
+assert.match(tutorHtml, /Modo tutor/);
+assert.equal((await scopedApi(learner, "/state")).status, 404);
+const scopedState = await (await scopedApi(owner, "/state")).json();
+assert.deepEqual(scopedState.units.map(unit => unit.title), (await pupilState()).map(unit => unit.title));
+const scopedUnit = scopedState.units.find(unit => unit.id === ficha.id);
+assert.equal((await scopedApi(owner, "/units/" + scopedUnit.id, "PATCH", {
+  version: scopedUnit.version, status: "Concluído",
+})).status, 403);
+assert.equal((await scopedApi(owner, "/material/progress", "POST", { entries: [] })).status, 403);
+const scopedEdit = await scopedApi(owner, "/units/" + scopedUnit.id, "PATCH", {
+  version: scopedUnit.version, material: [{ title: "Nova página proposta", sections: [{ text: "Material" }] }],
+});
+assert.equal(scopedEdit.status, 202, await scopedEdit.clone().text());
+const { proposalId: editId } = await scopedEdit.json();
+assert.equal((await pupilState()).find(unit => unit.id === ficha.id).material, undefined);
+assert.equal((await tutorRequest("/tutoria/proposta/" + editId, learner, { decision: "approve" })).status, 303);
+assert.equal((await pupilState()).find(unit => unit.id === ficha.id).material[0].title, "Nova página proposta");
+const scopedNew = await scopedApi(owner, "/units", "POST", { title: "Nova ficha pelo quadro" });
+assert.equal(scopedNew.status, 202, await scopedNew.clone().text());
+assert.equal((await pupilState()).length, 2);
+const browser = new JSDOM(tutorHtml, { url: origin + scoped + "/quadro", runScripts: "outside-only" });
+try {
+  const w = browser.window;
+  const select = selector => w.document.querySelector(selector);
+  w.fetch = (path, opts) => {
+    assert.ok(path.startsWith(scoped + "/api/"), path);
+    return fetch(origin + path, { ...opts, headers: { ...opts?.headers, Origin: origin, Cookie: cookie(owner) } });
+  };
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event("close")); };
+  await runApp(w);
+  assert.equal(select(".study-card").draggable, false);
+  select('[data-action="create"]').click();
+  const form = select("#edit-form");
+  assert.equal(form.elements.status.disabled, true);
+  form.elements.title.value = "Proposta enviada pelo editor";
+  form.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+  const deadline = Date.now() + 5000;
+  while (!select("#toast").textContent.includes("Proposta enviada")) {
+    assert.ok(Date.now() < deadline, select(".form-error").textContent);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.ok(w.location.pathname.startsWith(scoped + "/"));
+  assert.equal((await pupilState()).length, 2);
+  assert.match(await (await tutorRequest("/tutoria", learner)).text(), /Proposta enviada pelo editor/);
+} finally { browser.window.close(); }
+await tutorRequest("/tutoria/vinculo/" + reopened.vinculo_id + "/encerrar", learner, {});
+assert.equal((await scopedApi(owner, "/state")).status, 404);
 assert.equal((await rpc("tools/list", undefined, "invalid")).status, 401);
 const revoked = await fetch(oauth.revocation_endpoint, {
   method: "POST", body: new URLSearchParams({ client_id, token: refresh_token, token_type_hint: "refresh_token" }),

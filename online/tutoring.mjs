@@ -1,3 +1,4 @@
+import { isInterfaceRoute, recallInterface } from "./interface.mjs";
 import { z } from "zod";
 import { ensure, RecallError, STATUSES } from "../src/core.js";
 import { materialPages, materialPageLinks } from "../src/material.js";
@@ -106,7 +107,7 @@ export async function proposeTutoringContent(env, tutor, id, { proposalId, unitI
       ensure(JSON.stringify(record) === JSON.stringify(draft), "Esse ID já identifica outra proposta.", 409);
       return existing;
     }
-    store.validateUnit(contentChanges(store, draft), unitId);
+    store.previewUnit(() => store.save(contentChanges(store, draft), unitId));
     const proposal = { ...draft, state: "pending" };
     store.put(kind, proposalId, proposal);
     return proposal;
@@ -184,7 +185,7 @@ async function dashboard(env, viewer) {
     .map(row => escape(row.tutor) + end(row)))}
     ${button(home + "/pedir", "Gerar convite para um tutor")}
     <h2>Meus pupilos</h2>${list(rows.filter(row => row.tutor === viewer && row.state === "active")
-    .map(row => `<a href="${linkToPupil(row.id)}">${escape(row.pupil)}</a>` + end(row)))}
+    .map(row => `<a href="${linkToPupil(row.id)}">${escape(row.pupil)}</a> · <a href="${linkToPupil(row.id)}/quadro">Abrir espaço do pupilo</a>` + end(row)))}
     ${button(home + "/convidar", "Gerar convite para um pupilo")}
     <h2>Propostas para meu estudo</h2>${list(proposals.map(p =>
     `<a href="${linkToProposal(p.id)}">${escape(p.patch.title ?? p.unitId)} · ${escape(p.tutor)}</a>`))}`);
@@ -226,7 +227,7 @@ async function pupilPage(env, tutor, id, url, form) {
     const edit = unit || url.searchParams.has("nova");
     const proposals = store.values(kind).filter(p => p.relationshipId === id);
     const states = { pending: "Aguardando aprovação", approved: "Aprovada", rejected: "Recusada" };
-    return screen("Progresso do pupilo", `<p>${escape(row.pupil)} · ${sessoes} sessões de estudo</p>
+    return screen("Progresso do pupilo", `<p>${escape(row.pupil)} · ${sessoes} sessões de estudo</p><p><a href="${linkToPupil(id)}/quadro">Abrir espaço do pupilo</a></p>
       ${url.searchParams.has("enviada") ? '<p role="status">Proposta enviada para aprovação do pupilo.</p>' : ""}
       ${edit ? editor(row, unit) : `<p><a href="?nova=1">Propor nova ficha</a></p>`}
       <div class="tutoring-board" aria-label="Quadro de estudos do pupilo">${STATUSES.map(status => `<section><h2>${escape(status)}</h2><ul>${fichas.filter(f => f.status === status).map(f =>
@@ -264,6 +265,36 @@ export async function tutoringRoutes(request, env, viewer) {
   const invitation = section === "convite" && ticketPattern.test(parameter ?? "") && !action;
   if (!viewer || !await approvedAccount(viewer, env)) return redirect(invitation ? "/login?tutor=" + parameter : "/login");
   try {
+    if (section === "pupilo" && uuid.test(parameter ?? "") && action) {
+      const prefix = linkToPupil(parameter);
+      if (isInterfaceRoute(url.pathname.slice(prefix.length))) {
+        const row = await activeRelationship(env, viewer, parameter);
+        const propose = async (parts, body) => {
+          const [, collection, id, child] = parts;
+          const method = request.method;
+          const fromQuestion = id && child === "cards" && parts.length === 4 && method === "POST";
+          ensure(collection === "units" && (fromQuestion || (!child && (id ? method === "PATCH" : method === "POST"))),
+            "Apenas alterações de conteúdo podem ser propostas no modo tutor.", 403);
+          ensure(!Object.hasOwn(body, "status") && !Object.hasOwn(body, "file"),
+            "O tutor pode propor conteúdo da ficha. A coluna e o arquivo são definidos pelo pupilo.", 403);
+          let { version, ...content } = body;
+          if (fromQuestion) {
+            ({ version, content } = await withWorkspace(env.DB, row.pupil, store => {
+              const unit = store.get(id);
+              const preview = store.previewUnit(() => store.cardFromQuestion(id, body.question));
+              return { version: unit.version, content: { cards: preview.cards } };
+            }, { tutor: viewer, relationshipId: parameter }));
+          }
+          const proposal = await proposeTutoringContent(env, viewer, parameter, {
+            proposalId: crypto.randomUUID(), unitId: id ?? null, version: version ?? null, content,
+          });
+          return { proposalId: proposal.id, warning: "Proposta enviada ao pupilo para aprovação." };
+        };
+        return await recallInterface(request, env, viewer, false, {
+          prefix, pupil: { id: row.id, email: row.pupil }, propose,
+        });
+      }
+    }
     ensure(!extra && ["GET", "POST"].includes(request.method), "Operação indisponível.", 405);
     let form = null;
     if (request.method === "POST") {
@@ -290,6 +321,9 @@ export async function tutoringRoutes(request, env, viewer) {
     return screen("Página indisponível", "", 404);
   } catch (error) {
     if (!(error instanceof RecallError)) throw error;
+    if (section === "pupilo" && action === "api") return Response.json({ error: error.message }, {
+      status: error.status, headers: { "Cache-Control": "no-store" },
+    });
     return screen("Não foi possível concluir", `<p>${escape(error.message)}</p>`, error.status);
   }
 }

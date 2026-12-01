@@ -3,7 +3,7 @@ import { mergeReadingProgress } from '../src/material.js';
 const WRITE_INTERVAL = 10 * 60 * 1000;
 const RETRY_INTERVAL = 30 * 1000;
 
-export function readingProgress(project, request, storage, environment = globalThis) {
+export function readingProgress(project, request, storage, environment = globalThis, { readOnly = false } = {}) {
   const now = () => environment.Date.now();
   const prefix = 'recall:reading:' + project + ':';
   const memory = new Map();
@@ -84,6 +84,7 @@ export function readingProgress(project, request, storage, environment = globalT
       return progress;
     },
     visit(unit, page, eligiblePages) {
+      if (readOnly) return read(unit)?.progress;
       const local = read(unit);
       const previous = local?.progress && {
         ...local.progress, visited: local.progress.visited.filter(id => eligiblePages.includes(id)),

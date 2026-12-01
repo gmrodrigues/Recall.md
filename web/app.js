@@ -6,6 +6,8 @@ import { probeVideo, sampleVideoDurations } from './video-metadata.js';
 
 const $ = s => document.querySelector(s);
 const escape = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const recallPrefix = document.body.dataset.recallPrefix || '';
+const tutorView = Boolean(recallPrefix);
 const enc = encodeURIComponent;
 const compareUnitIds = new Intl.Collator('pt-BR', { numeric: true }).compare;
 const chartUnmounts = new Map();
@@ -84,7 +86,7 @@ function studyRoute() {
     else if (routeOverlay === 'editar-cronograma') path += '/agenda/' + enc(routeOverlayId) + '/editar';
     else path += '/' + routeOverlay;
   }
-  return path + (params.size ? '?' + params : '');
+  return recallPrefix + path + (params.size ? '?' + params : '');
 }
 
 function updateRoute(replace = false) {
@@ -118,7 +120,7 @@ async function restoreRoute() {
       dialog.addEventListener('close', () => ignoredRouteCloses.delete(dialog), { once: true });
       dialog.close();
     }
-    const parts = window.location.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    const parts = window.location.pathname.slice(recallPrefix.length).split('/').filter(Boolean).map(decodeURIComponent);
     const params = new URLSearchParams(window.location.search);
     const root = parts.shift();
     const possiblePage = { 'planos-de-estudo': 'board', flashcards: 'review', 'cartoes-de-memorizacao': 'review', historico: 'history',
@@ -250,7 +252,7 @@ async function restoreDevSession() {
 }
 async function api(url, method = 'GET', body) {
   if (study && method !== 'GET' && !url.startsWith('/api/sessions')) { const session = await study.touch(studyContext()); if (session?.status === 'pending') throw new Error('Finalize a sessão anterior no painel antes de continuar.'); }
-  const r = await fetch(url, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  const r = await fetch(recallPrefix + url, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
   const data = await r.json(); if (!r.ok) throw Object.assign(new Error(data.error || 'Não foi possível completar a operação.'), { status: r.status });
   if (study && method !== 'GET' && !url.startsWith('/api/sessions')) {
     const parts = url.split('/'), id = parts[3];
@@ -268,12 +270,14 @@ function applyState(next) {
   const decksChanged = JSON.stringify(state?.decks) !== JSON.stringify(next.decks);
   if (!reading) {
     let storage;
-    try { storage = window.localStorage; } catch {}
-    reading = readingProgress(next.progressProject, api, storage, window);
+    if (!tutorView) {
+      try { storage = window.localStorage; } catch {}
+    }
+    reading = readingProgress(next.progressProject, api, storage, window, { readOnly: tutorView });
   }
   state = next;
   if (deckFilter && !decks().includes(deckFilter)) { deckFilter = ''; updateRoute(true); }
-  $('#project-name').textContent = state.name;
+  $('#project-name').textContent = tutorView ? 'Espaço do pupilo' : state.name;
   $('#due-count').textContent = state.cards.filter(due).length;
   if (decksChanged) renderDeckMenu();
 }
@@ -669,6 +673,7 @@ function renderLanes() {
       <button class="lane-add" data-create-status="${escape(status)}"><span aria-hidden="true">+</span> Adicionar ficha de conteúdo</button>
     </section>`;
   }).join('');
+  if (tutorView) return;
   document.querySelectorAll('.study-card').forEach(c => c.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', c.dataset.unit)));
   document.querySelectorAll('.lane').forEach(l => {
     l.addEventListener('dragover', e => { e.preventDefault(); l.classList.add('drag-over'); });
@@ -700,7 +705,7 @@ function studyCard(unit, scheduleStatus, awaitingTime) {
   const scheduleLabel = awaitingTime ? 'Pendente de reprogramação'
     : { planned: 'Programada', missed: 'Atrasada', done: 'Realizada' }[scheduleStatus];
   const countLabel = (count, singular, plural) => `${count} ${count === 1 ? singular : plural}`;
-  return `<button class="study-card" data-schedule-status="${scheduleStatus}" data-unit="${escape(unit.id)}" draggable="true">
+  return `<button class="study-card" data-schedule-status="${scheduleStatus}" data-unit="${escape(unit.id)}" draggable="${!tutorView}">
     <span class="card-id">${escape(unit.id)}</span>
     <span class="card-title">${escape(unit.title)}</span>
     ${unit.description ? `<span class="card-description">${escape(unit.description)}</span>` : ''}
@@ -721,9 +726,13 @@ function openEditor(unit = null, status = state.statuses[0]) {
   $('#editor-heading').textContent = unit ? 'Editar ficha de conteúdo' : 'Nova ficha de conteúdo';
   $('#editor-status').innerHTML = state.statuses.map(s => `<option ${s === (unit?.status || status) ? 'selected' : ''}>${escape(s)}</option>`).join('');
   for (const k of ['title', 'deck', 'description', 'file']) form.elements[k].value = unit?.[k] || (k === 'deck' ? deckFilter || 'Geral' : '');
-  form.elements.file.disabled = !!unit; form.elements.sources.value = (unit?.sources || []).join('\n');
+  form.elements.status.disabled = tutorView;
+  form.elements.deck.disabled = tutorView && !!unit;
+  form.elements.file.disabled = tutorView || !!unit; form.elements.sources.value = (unit?.sources || []).join('\n');
   form.elements.deck.onchange = () => updateUnitMilestone(form.elements.deck, unit);
-  updateUnitMilestone(form.elements.deck, unit);
+  if (tutorView && unit) $('[data-unit-milestone]').replaceChildren();
+  else updateUnitMilestone(form.elements.deck, unit);
+  if (tutorView) form.querySelector('button[type="submit"]').textContent = 'Enviar proposta';
   $('#editor').showModal();
 }
 $('#edit-form').addEventListener('submit', async e => {
@@ -736,7 +745,7 @@ $('#edit-form').addEventListener('submit', async e => {
     $('#editor').close();
     await load();
     render();
-    if (selected) await openUnit(result.unit.id);
+    if (selected && result.unit) await openUnit(result.unit.id);
     toast(result.warning || 'Ficha de conteúdo salva.');
   }
   catch (err) { form.querySelector('.form-error').textContent = err.message; }
@@ -783,6 +792,7 @@ function studyStatusSuggestion(unit, visits) {
 async function closeStudyDetail() {
   const unit = state.units.find(item => item.id === selected);
   const detail = $('#detail');
+  if (tutorView) { detail.close(); return; }
   const visits = new Map();
   if (unit && unit.status !== 'Concluído' && materialPages(unit).some(page =>
     materialPageLinks(unit, page.id).some(link => link.kind === 'link'))) {
@@ -878,8 +888,8 @@ function renderUnitBody() {
       }
     }).catch(error => { if (target.isConnected) toast(error.message); });
   }
-  if (tab === 'quiz') $('#unit-body').innerHTML = `<div class="panel-title"><h3>Pratique o que aprendeu</h3><button class="button secondary" data-action="add-question">＋ Questão</button></div>${u.questions.length ? `<form id="quiz-form">${u.questions.map((q, i) => `<div class="question"><small>QUESTÃO ${i + 1} · ${q.type === 'choice' ? 'MÚLTIPLA ESCOLHA' : 'TEXTO LIVRE'}</small><h3>${escape(q.prompt)}</h3>${q.type === 'choice' ? q.options.map((o, n) => `<label class="option"><input type="radio" name="${escape(q.id)}" value="${n}" ${draft[q.id] === n ? 'checked' : ''} required>${escape(o)}</label>`).join('') : `<textarea name="${escape(q.id)}" rows="3" required aria-label="Sua resposta: ${escape(q.prompt)}" placeholder="Explique com suas palavras...">${escape(draft[q.id] ?? '')}</textarea>`}${q.source ? `<div class="source">Fonte: ${escape(q.source)}</div>` : ''}</div>`).join('')}<div class="toolbar"><button type="submit" class="button primary">Conferir respostas ↗</button><button type="button" class="button secondary" data-tab="history">Conferir suas tentativas anteriores</button></div></form><div id="quiz-feedback"></div>` : '<div class="empty">Adicione uma questão ou importe material pela CLI.</div>'}`;
-  if (tab === 'cards') $('#unit-body').innerHTML = `<div class="panel-title"><h3>Cartões de memorização desta ficha</h3><button class="button secondary" data-action="add-card">＋ Cartão de memorização</button></div>${u.cards.map(c => `<div class="content-card"><strong>${escape(c.front)}</strong><details data-study-card="${escape(c.id)}"><summary>Ver resposta</summary><p>${escape(c.back)}</p></details><span class="deck-tag">${escape(c.deck)}</span>${originNoteButton(c.noteOrigin)}</div>`).join('') || '<div class="empty">Crie cartões manualmente ou a partir do gabarito de um quiz.</div>'}`;
+  if (tab === 'quiz') $('#unit-body').innerHTML = `<div class="panel-title"><h3>Pratique o que aprendeu</h3><button class="button secondary" data-action="add-question">${tutorView ? 'Propor questão' : '＋ Questão'}</button></div>${u.questions.length ? `<form id="quiz-form">${u.questions.map((q, i) => `<div class="question"><small>QUESTÃO ${i + 1} · ${q.type === 'choice' ? 'MÚLTIPLA ESCOLHA' : 'TEXTO LIVRE'}</small><h3>${escape(q.prompt)}</h3>${q.type === 'choice' ? q.options.map((o, n) => `<label class="option"><input type="radio" name="${escape(q.id)}" value="${n}" ${draft[q.id] === n ? 'checked' : ''} required>${escape(o)}</label>`).join('') : `<textarea name="${escape(q.id)}" rows="3" required aria-label="Sua resposta: ${escape(q.prompt)}" placeholder="Explique com suas palavras...">${escape(draft[q.id] ?? '')}</textarea>`}${q.source ? `<div class="source">Fonte: ${escape(q.source)}</div>` : ''}</div>`).join('')}<div class="toolbar"><button type="submit" class="button primary">Conferir respostas ↗</button><button type="button" class="button secondary" data-tab="history">Conferir suas tentativas anteriores</button></div></form><div id="quiz-feedback"></div>` : '<div class="empty">Adicione uma questão ou importe material pela CLI.</div>'}`;
+  if (tab === 'cards') $('#unit-body').innerHTML = `<div class="panel-title"><h3>Cartões de memorização desta ficha</h3><button class="button secondary" data-action="add-card">${tutorView ? 'Propor cartão de memorização' : '＋ Cartão de memorização'}</button></div>${u.cards.map(c => `<div class="content-card"><strong>${escape(c.front)}</strong><details data-study-card="${escape(c.id)}"><summary>Ver resposta</summary><p>${escape(c.back)}</p></details><span class="deck-tag">${escape(c.deck)}</span>${originNoteButton(c.noteOrigin)}</div>`).join('') || '<div class="empty">Crie cartões manualmente ou a partir do gabarito de um quiz.</div>'}`;
   if (tab === 'history') $('#unit-body').innerHTML = `<h3>Tentativas preservadas</h3>${state.attempts.filter(a => a.unit === u.id).reverse().map(a => `<details class="content-card"><summary>${new Date(a.created).toLocaleString('pt-BR')} · ${a.results.length} questões</summary>${feedback(a)}</details>`).join('') || '<div class="empty">Suas tentativas aparecerão aqui depois de responder ao quiz.</div>'}`;
   if ($('#quiz-form')) $('#quiz-form').draftQuestions = u.questions;
   $('#quiz-form')?.addEventListener('submit', async e => {
@@ -1011,8 +1021,8 @@ function paintReadingNotes(visits) {
     panel.dataset.note = note.id;
     panel.innerHTML = '<h3>Anotações do material</h3><div class="reading-note-stack">'
       + '<button type="button" class="reading-note-paper' + (note.hasImage ? '' : ' reading-note-text') + '" title="Ir para o link de origem">'
-      + (note.hasImage ? '<img src="' + endpoint + '" alt="Imagem da anotação">' : escape(note.text)) + '</button>'
-      + (note.hasImage ? '<div class="reading-note-zoom" aria-hidden="true"><img src="' + endpoint + '" alt=""></div>'
+      + (note.hasImage ? '<img src="' + recallPrefix + endpoint + '" alt="Imagem da anotação">' : escape(note.text)) + '</button>'
+      + (note.hasImage ? '<div class="reading-note-zoom" aria-hidden="true"><img src="' + recallPrefix + endpoint + '" alt=""></div>'
         : '<div class="reading-note-text-zoom" aria-hidden="true">' + escape(note.text) + '</div>')
       + '<div class="reading-note-controls"><button type="button" aria-label="Anotação anterior" '
       + (index === 0 ? 'disabled' : '') + '>←</button><span aria-live="polite">' + (index + 1) + ' / ' + notes.length
@@ -1292,6 +1302,10 @@ function continueReading(unit, after) {
 }
 
 function confirmExternalReading(unit, link, next = false) {
+  if (tutorView) {
+    window.open(link.url, '_blank', 'noopener,noreferrer');
+    return;
+  }
   const view = readingView;
   const page = view.page;
   const location = '<p class="external-reading-address">' + escape(link.label || link.url) + '</p>';
@@ -1443,10 +1457,10 @@ async function updateUnitMilestone(deckField, unit) {
 }
 
 async function addCardFromQuestion(unit, question) {
-  await api(`/api/units/${enc(unit)}/cards`, 'POST', { question });
+  const result = await api(`/api/units/${enc(unit)}/cards`, 'POST', { question });
   await load();
   await openUnit(unit, true);
-  toast('Cartão de memorização criado a partir do gabarito atual.');
+  toast(result.warning || 'Cartão de memorização criado a partir do gabarito atual.');
 }
 
 function originNoteButton(origin) {
@@ -1455,7 +1469,7 @@ function originNoteButton(origin) {
 }
 
 function noteReference(unit, origin, note) {
-  const image = note.hasImage ? '/api/units/' + enc(unit) + '/material-links/' + enc(origin.hash) + '/' + enc(note.id) : '';
+  const image = note.hasImage ? recallPrefix + '/api/units/' + enc(unit) + '/material-links/' + enc(origin.hash) + '/' + enc(note.id) : '';
   return '<section class="note-reference" aria-label="Anotação de origem"><strong>Anotação de origem</strong>'
     + (image ? '<button type="button" data-reference-image="' + escape(image)
       + '" aria-label="Ampliar anotação de origem"><img src="' + escape(image) + '" alt="Imagem da anotação de origem"></button>'
@@ -1476,6 +1490,7 @@ function openMaterial(type, reference) {
   setRouteOverlay(type === 'question' ? 'nova-questao' : 'novo-cartao-de-memorizacao');
   materialType = type; const form = $('#material-form'); form.reset(); form.querySelector('.form-error').textContent = '';
   form.querySelector('.dialog-actions button:last-child').disabled = false;
+  if (tutorView) form.querySelector('.dialog-actions button:last-child').textContent = 'Enviar proposta';
   $('#material-heading').textContent = type === 'question' ? 'Nova questão' : 'Novo cartão de memorização';
   $('#material-fields').innerHTML = type === 'question' ? `<label>Formato<select name="type" id="question-type"><option value="choice">Múltipla escolha</option><option value="text">Texto livre</option></select></label><label>Enunciado<textarea name="prompt" rows="2" required></textarea></label><div id="choice-fields"><label>Alternativas (uma por linha)<textarea name="options" rows="4" placeholder="Primeira alternativa&#10;Segunda alternativa"></textarea></label><label>Número da alternativa correta<input name="choiceAnswer" type="number" min="1" value="1"></label></div><label id="text-answer-label" hidden>Resposta de referência<textarea name="textAnswer" rows="3"></textarea></label><label>Explicação<textarea name="explanation" rows="2"></textarea></label><label>Fonte<input name="source" placeholder="Arquivo, revisão ou referência"></label>` : `<label>Frente<textarea name="front" rows="3" required></textarea></label><label>Verso<textarea name="back" rows="3" required></textarea></label><label>Plano de estudo<input name="deck" required value="${escape(state.units.find(u => u.id === selected).deck)}"></label><label>Fonte<input name="source"></label>`;
   if (reference) $('#material-fields').insertAdjacentHTML('afterbegin', noteReference(selected, reference.origin, reference.note));
@@ -1516,7 +1531,8 @@ function openReadingEditor() {
   if (!unit) return;
   setRouteOverlay('editar-material');
   editReading($('#reading-editor'), unit, async pages => {
-    await api('/api/units/' + enc(unit.id), 'PATCH', { material: pages, version: unit.version });
+    const result = await api('/api/units/' + enc(unit.id), 'PATCH', { material: pages, version: unit.version });
+    if (result.warning) toast(result.warning);
     await load();
     if (selected === unit.id && tab === 'material') renderUnitBody();
   });
@@ -1664,11 +1680,11 @@ function studyContext() {
   return null;
 }
 document.addEventListener('toggle', e => { if (e.target.dataset?.studyCard && e.target.open) study?.record(studyContext(), `flashcard_revealed:${e.target.dataset.studyCard}`).catch(e => toast(e.message)); }, true);
-if (globalThis.indexedDB && state?.projectId) await perform(async () => {
+if (!tutorView && globalThis.indexedDB && state?.projectId) await perform(async () => {
   const { setupStudyUI } = await import('/study-ui.js');
   study = await setupStudyUI({ projectId: state.projectId, getContext: studyContext, toast, api, labelAction: studyActionLabel, onSaved: () => { if (page === 'sessions') perform(sessionsView); } });
 });
-if (!globalThis.indexedDB && state?.projectId) toast('Registro de sessão indisponível: este navegador não oferece IndexedDB. O estudo continua disponível.');
+if (!tutorView && !globalThis.indexedDB && state?.projectId) toast('Registro de sessão indisponível: este navegador não oferece IndexedDB. O estudo continua disponível.');
 setInterval(synchronizeView, 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') synchronizeView(); });
 window.addEventListener('focus', synchronizeView);

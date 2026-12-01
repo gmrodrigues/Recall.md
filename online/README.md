@@ -63,3 +63,9 @@ O MCP oferece `listar_pupilos` e `progresso_pupilo` com o escopo
 esses escopos no cliente MCP para usar as novas ferramentas. A consulta retorna
 o ID do vínculo e, para cada ficha, seu ID e versão. Use esses valores para
 propor uma edição e gere um UUID único para cada proposta.
+
+Use **Abrir espaço do pupilo** para navegar pela interface do Recall com o
+quadro, materiais, cartões, histórico, cronogramas e sessões do pupilo. O
+cabeçalho identifica a conta acompanhada. Use os editores de conteúdo da
+interface para enviar propostas. Estados do quadro, progresso e agenda
+continuam sob controle do pupilo.

@@ -389,3 +389,15 @@ dialog.schedule-wizard, #schedule-preview { width: min(940px, 94vw); max-width: 
 .detail-dialog[open]:not(:modal){position:fixed;inset:5vh 0 auto;margin:0 auto;z-index:6;box-shadow:0 12px 48px #0003;overflow:auto}
 
 .recall-online nav a.nav-item { text-decoration: none; }
+
+.tutor-view .tutor-pill {
+  background: var(--teal-soft);
+  color: var(--teal);
+  overflow-wrap: anywhere;
+}
+.tutor-view .topbar { gap: 12px; height: auto; min-height: 48px; flex-wrap: wrap; }
+.tutor-view :is([data-deck-action], [data-new-board-phase], [data-edit-schedule],
+  [data-remove-schedule], [data-edit-milestone], [data-assess], [data-rating],
+  [data-remove-note], [data-schedule-form], #quiz-form button[type="submit"]) {
+  display: none;
+}
