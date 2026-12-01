@@ -46,6 +46,23 @@ test('links de material existentes aparecem como referências rastreáveis em to
   const html = renderMaterial(unit, 'pagina');
   for (const url of tracked) assert.ok(html.includes('href="' + url.replaceAll('&', '&amp;') + '" data-reading-link'), url);
   assert.match(html, />a documentação<span/);
+  assert.equal(html.split('href="https://example.com/descricao"').length - 1, 1);
+});
+
+test('referências repetidas em descrição, quiz, fontes e página não são listadas duas vezes', () => {
+  const url = 'https://example.com/guia';
+  const unique = 'https://example.com/adicional';
+  const unit = {
+    description: `[Manual](${url})`,
+    sources: [`[Guia](${url}) · [Adicional](${unique})`, 'Livro impresso', 'Livro  impresso'],
+    questions: [{ source: unique }],
+    material: [page('pagina', `Leia [o guia](${url}).`)],
+  };
+  const html = renderMaterial(unit, 'pagina');
+  for (const link of [url, unique]) assert.equal(html.split(`href="${link}" data-reading-link`).length - 1, 1);
+  assert.match(html, />Adicional<span/);
+  assert.equal(html.split('Livro impresso').length - 1, 1);
+  assert.deepEqual(materialPageLinks(unit, 'pagina').map(link => link.url), [url, unique]);
 });
 
 test('material exibe previsão mínima antes de agendar e preserva o tempo realizado', () => {

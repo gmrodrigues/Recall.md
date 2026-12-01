@@ -22,6 +22,29 @@ function linkText(content, collect) {
 
 export const renderSource = source => linkText(source, classifyMaterialLink);
 
+function renderReferences(sources, collect, displayedUrls) {
+  const items = [];
+  const textOnly = new Set();
+  for (const source of sources) {
+    const links = materialLinks(source).map(classifyMaterialLink).filter(Boolean);
+    if (!links.length) {
+      const key = source.trim().replace(/\s+/g, ' ');
+      if (key && !textOnly.has(key)) items.push('<li>' + escape(source) + '</li>');
+      textOnly.add(key);
+      continue;
+    }
+    const fresh = links.filter(link => {
+      if (displayedUrls.has(link.url)) return false;
+      displayedUrls.add(link.url);
+      return true;
+    });
+    if (!fresh.length) continue;
+    if (fresh.length === links.length) items.push('<li>' + linkText(source, collect) + '</li>');
+    else for (const link of fresh) items.push('<li>' + anchor(collect(link), link.label || link.url) + '</li>');
+  }
+  return items.join('');
+}
+
 function mediaMarkup(link) {
   const label = link.label || (link.kind === 'image' ? 'Imagem do material' : 'Vídeo do material');
   let media;
@@ -51,12 +74,14 @@ export function renderMaterial(unit, pageId, progress, time) {
   const visited = new Set(progress?.visited || []);
   const read = pages.filter(item => visited.has(item.id)).length;
   const gallery = new Map();
+  const displayedUrls = new Set();
   const overrides = new Map(page.sections.flatMap(section => section.links || [])
     .map(link => classifyMaterialLink(link)).filter(Boolean).map(link => [link.url, link]));
   function collect(raw) {
     const recognized = classifyMaterialLink(raw);
     if (!recognized) return null;
     const link = overrides.get(recognized.url) || recognized;
+    displayedUrls.add(link.url);
     if (link.kind !== 'link' && !gallery.has(link.url)) gallery.set(link.url, link);
     return link;
   }
@@ -68,7 +93,7 @@ export function renderMaterial(unit, pageId, progress, time) {
     return '<section class="material-section">' + title + content +
       (links.length ? '<ul class="material-links">' + links.map(link => '<li>' + anchor(link) + '</li>').join('') + '</ul>' : '') + '</section>';
   }).join('');
-  const references = index === 0 ? materialReferences(unit) : [];
+  const references = index === 0 ? renderReferences(materialReferences(unit), collect, displayedUrls) : "";
   const controls = pages.length > 1 ? '<nav class="material-pagination" aria-label="Páginas do material">' +
     '<button type="button" class="button secondary" data-material-page="' + escape(pages[index - 1]?.id) + '" ' + (!index ? 'disabled' : '') + '>Anterior</button>' +
     '<label>Página<select id="material-page-select">' + pages.map((item, i) => '<option value="' + escape(item.id) + '" ' +
@@ -84,7 +109,7 @@ export function renderMaterial(unit, pageId, progress, time) {
     (sections && page.sections.some(section => section.title || section.text || section.links?.length)
       ? sections : '<p class="empty">Adicione o material desta página.</p>') +
     (references.length ? '<h5>Referências</h5><ul class="material-links">' +
-      references.map(source => '<li>' + linkText(source, collect) + '</li>').join('') + '</ul>' : '') +
+      references + '</ul>' : '') +
     (gallery.size ? '<section class="material-media"><h5>Mídias da página</h5>' + [...gallery.values()].map(mediaMarkup).join('') + '</section>' : '') +
     '</article><div class="material-reading-actions"><button type="button" class="button secondary" data-finish-reading>Concluir esta página</button></div>';
 }
