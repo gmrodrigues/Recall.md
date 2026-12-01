@@ -1,4 +1,4 @@
-import { MIN_STUDY_MINUTES, classifyMaterialLink, materialLinks, materialPages } from '../src/material.js';
+import { MIN_STUDY_MINUTES, classifyMaterialLink, materialLinks, materialPages, materialReferences } from '../src/material.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -58,13 +58,15 @@ export function renderMaterial(unit, pageId, progress, time) {
     if (link.kind !== 'link' && !gallery.has(link.url)) gallery.set(link.url, link);
     return link;
   }
+  const pageTitle = linkText(page.title || '', collect);
   const sections = page.sections.map(section => {
-    const title = section.title ? '<h5>' + escape(section.title) + '</h5>' : '';
+    const title = section.title ? '<h5>' + linkText(section.title, collect) + '</h5>' : '';
     const content = section.text ? '<div class="prose">' + linkText(section.text, collect) + '</div>' : '';
     const links = (section.links || []).map(collect).filter(link => link?.kind === 'link');
     return '<section class="material-section">' + title + content +
       (links.length ? '<ul class="material-links">' + links.map(link => '<li>' + anchor(link) + '</li>').join('') + '</ul>' : '') + '</section>';
   }).join('');
+  const references = index === 0 ? materialReferences(unit) : [];
   const controls = pages.length > 1 ? '<nav class="material-pagination" aria-label="Páginas do material">' +
     '<button type="button" class="button secondary" data-material-page="' + escape(pages[index - 1]?.id) + '" ' + (!index ? 'disabled' : '') + '>Anterior</button>' +
     '<label>Página<select id="material-page-select">' + pages.map((item, i) => '<option value="' + escape(item.id) + '" ' +
@@ -76,11 +78,11 @@ export function renderMaterial(unit, pageId, progress, time) {
     '<div class="material-progress"><progress aria-label="Progresso de leitura" max="' + pages.length + '" value="' + read + '"></progress>' +
     '<span aria-live="polite">' + read + ' de ' + pages.length + ' ' + (pages.length === 1 ? 'página visitada' : 'páginas visitadas') + '</span></div>' +
     controls + '<article class="material-page" aria-label="' + escape(page.title) + '">' +
-    (unit.material?.length ? '<h4 tabindex="-1">' + escape(page.title) + '</h4>' : '') +
+    (unit.material?.length ? '<h4 tabindex="-1">' + pageTitle + '</h4>' : '') +
     (sections && page.sections.some(section => section.title || section.text || section.links?.length)
       ? sections : '<p class="empty">Adicione o material desta página.</p>') +
-    (index === 0 && unit.sources?.length ? '<h5>Referências</h5><ul class="material-links">' +
-      unit.sources.map(source => '<li>' + linkText(source, collect) + '</li>').join('') + '</ul>' : '') +
+    (references.length ? '<h5>Referências</h5><ul class="material-links">' +
+      references.map(source => '<li>' + linkText(source, collect) + '</li>').join('') + '</ul>' : '') +
     (gallery.size ? '<section class="material-media"><h5>Mídias da página</h5>' + [...gallery.values()].map(mediaMarkup).join('') + '</section>' : '') +
     '</article><div class="material-reading-actions"><button type="button" class="button secondary" data-finish-reading>Concluir esta página</button></div>';
 }

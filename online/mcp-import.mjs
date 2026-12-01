@@ -26,7 +26,7 @@ const page = z.object({
       url: z.string().max(4000),
       type: z.enum(["auto", "link", "video", "image"]).optional(),
       label: z.string().max(200).optional(),
-    })).max(100).optional(),
+    })).max(100).optional().describe("Use este campo para registrar URLs de fontes, vídeos e imagens como anexos rastreáveis."),
   })).max(100),
 });
 
@@ -98,7 +98,7 @@ export const granularWriteTools = [
     { request_id: requestId, name: planName }, (store, { request_id, name }) =>
       savePlanMetadata(store, { request_id, plan: name }, true)],
   ["criar_material", "Criar uma ficha de material",
-    "Cria uma ficha no plano com descrição, fontes e páginas estruturadas de material. Pode incluir questões e cartões.",
+    "Cria uma ficha no plano com descrição, fontes e páginas estruturadas de material. Para referências externas, prefira material[].sections[].links com URL e rótulo. Pode incluir questões e cartões.",
     { ...planFields, ...moduleFields }, (store, { request_id, plan, ...module }) =>
       importStudyMaterial(store, { request_id, plan, modules: [module] })],
   ["criar_cartoes_em_lote", "Criar cartões em lote",

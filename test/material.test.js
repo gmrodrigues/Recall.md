@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/core.js';
-import { materialPages, materialResources } from '../src/material.js';
+import { materialPageLinks, materialPages, materialResources } from '../src/material.js';
 import { configureSchedule, confirmScheduleSession, planSchedule, projectSchedule, suggestScheduleDeadline, typicalDurations } from '../src/schedule.js';
 import { serve } from '../src/server.js';
 import { sampleVideoDurations } from '../web/video-metadata.js';
-import { renderStudyTime } from '../web/material-view.js';
+import { renderMaterial, renderStudyTime } from '../web/material-view.js';
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'recall-material-'));
@@ -28,6 +28,25 @@ const draft = {
   name: 'Estudo', priority: 0, groups: [{ type: 'deck', id: 'D' }], mode: 'sequential',
   startDate: day, deadline: day, phases: [{ name: 'Em estudo', minutes: 10 }],
 };
+
+test('links de material existentes aparecem como referências rastreáveis em todos os formatos', () => {
+  const unit = {
+    description: 'Leia [a documentação][guia].\n\n[guia]: https://example.com/descricao',
+    sources: ['Fonte https://example.com/fonte.'],
+    material: [page('pagina', '[Guia](https://example.com/A_(B) "Título")\n'
+      + '<a href="https://example.com/html?x=1&amp;y=2">Texto HTML</a>\n'
+      + 'Texto com URL entre parênteses (https://example.com/ref(A)).',
+      [{ url: 'https://example.com/anexo', label: 'Anexo' }])],
+  };
+  const tracked = materialPageLinks(unit, 'pagina').map(link => link.url);
+  assert.deepEqual(tracked, [
+    'https://example.com/A_(B)', 'https://example.com/html?x=1&y=2', 'https://example.com/ref(A)',
+    'https://example.com/anexo', 'https://example.com/fonte', 'https://example.com/descricao',
+  ]);
+  const html = renderMaterial(unit, 'pagina');
+  for (const url of tracked) assert.ok(html.includes('href="' + url.replaceAll('&', '&amp;') + '" data-reading-link'), url);
+  assert.match(html, />a documentação<span/);
+});
 
 test('material exibe previsão mínima antes de agendar e preserva o tempo realizado', () => {
   assert.match(renderStudyTime(), /5 min previstos/);

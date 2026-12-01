@@ -62,12 +62,53 @@ export function classifyMaterialLink(link) {
 }
 
 
+function trimLinkEnd(value) {
+  let url = value.replace(/[.,;:!?\]]+$/, '');
+  const opens = (url.match(/\(/g) || []).length;
+  let closes = (url.match(/\)/g) || []).length;
+  while (closes > opens && url.endsWith(')')) {
+    url = url.slice(0, -1);
+    closes--;
+  }
+  return url;
+}
+
+const decodeLink = value => value.replace(/&(?:amp|#38|#x26);/gi, '&');
+const referenceKey = value => value.trim().replace(/\s+/g, ' ').toLowerCase();
+
+const materialLinkPattern = new RegExp([
+  /<a\b[^>]*\shref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>]+))[^>]*>([\s\S]*?)<\/a\s*>/,
+  /!?\[([^\]\n]*)\]\(\s*(?:<(https?:\/\/[^<>\s]+)>|(https?:\/\/(?:\([^()\s]*\)|[^()\s<>])+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/,
+  /!?\[([^\]\n]+)\](?:\[([^\]\n]*)\])?(?![:(\[])/,
+  /(https?:\/\/[^\s<>"'`]+)/,
+].map(pattern => pattern.source).join('|'), 'gi');
+
 export function materialLinks(content) {
-  const pattern = /!?\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"']+)/gi;
-  return [...content.matchAll(pattern)].map(match => {
-    const url = match[2] || match[3].replace(/[.,;:!?)\]]+$/, '');
-    return { url, label: match[1], suffix: match[3]?.slice(url.length) || '', index: match.index, match: match[0] };
+  const definitions = new Map();
+  for (const match of content.matchAll(/^ {0,3}\[([^\]\n]+)\]:[ \t]*<?(https?:\/\/[^\s<>]+)>?/gim)) {
+    definitions.set(referenceKey(match[1]), decodeLink(match[2]));
+  }
+
+
+  return [...content.matchAll(materialLinkPattern)].flatMap(match => {
+    const [, double, single, unquoted, htmlLabel, inlineLabel, angle, inline, refLabel, ref, bare] = match;
+    const url = double || single || unquoted || angle || inline
+      || (refLabel ? definitions.get(referenceKey(ref || refLabel)) : undefined)
+      || (bare ? trimLinkEnd(bare) : undefined);
+    if (!url) return [];
+    const label = htmlLabel?.replace(/<[^>]*>/g, '').trim() || inlineLabel || refLabel;
+    return [{ url: decodeLink(url), label, suffix: bare?.slice(url.length) || '', index: match.index, match: match[0] }];
   });
+}
+
+export function materialReferences(unit) {
+  return [
+    ...(unit.sources || []),
+    ...(unit.material?.length && unit.description
+      ? materialLinks(unit.description).map(({ url, label }) =>
+        label && !/[\[\]\n]/.test(label) ? `[${label}](<${url}>)` : url)
+      : []),
+  ];
 }
 
 export const DEFAULT_LINK_MINUTES = 5;
@@ -91,11 +132,13 @@ export function materialPageLinks(unit, pageId) {
     const link = classifyMaterialLink(raw);
     if (link && !result.has(link.url)) result.set(link.url, overrides.get(link.url) || link);
   }
+  materialLinks(page.title || '').forEach(add);
   for (const section of page.sections) {
+    materialLinks(section.title || '').forEach(add);
     materialLinks(section.text || '').forEach(add);
     (section.links || []).forEach(add);
   }
-  if (index === 0) (unit.sources || []).flatMap(materialLinks).forEach(add);
+  if (index === 0) materialReferences(unit).flatMap(materialLinks).forEach(add);
   return [...result.values()];
 }
 

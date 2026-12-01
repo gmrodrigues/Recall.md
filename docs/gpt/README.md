@@ -115,3 +115,7 @@ estável e distinto para cada operação. Guarde os IDs devolvidos pelas fichas.
 | `criar_questoes_em_lote` | Acrescenta questões objetivas e discursivas a uma ficha. Use índice a partir de zero para a alternativa correta. |
 | `atualizar_plano` | Atualiza a descrição ou a carga horária pelo nome atual do plano. |
 | `importar_material` | Reúne a criação de várias fichas e seus conteúdos em uma única transação. |
+
+URLs HTTP e HTTPS em texto, descrição, fontes e anexos aparecem como links de
+leitura. Para controlar o rótulo e o tipo do recurso na importação, use
+`material[].sections[].links` com `url`, `label` e, quando necessário, `type`.

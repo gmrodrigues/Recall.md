@@ -82,7 +82,7 @@ const task = { request_id: "tool-smoke", plan: "Plano granular" };
 const granular = {
   criar_plano: { ...task, description: "Formação", estimated_hours: 180 },
   criar_deck: { request_id: "deck-smoke", name: "Plano granular" },
-  criar_material: { ...task, request_id: "material-smoke", title: "Módulo", material: [
+  criar_material: { ...task, request_id: "material-smoke", title: "Módulo", description: "[Guia](https://example.com/guia_(edicao))", material: [
     { title: "Leitura", sections: [{ text: "Material inicial" }] },
   ] },
   criar_cartoes_em_lote: { ...task, request_id: "card-smoke", unit_id: "RCL-2",
@@ -238,6 +238,16 @@ assert.equal(granularUnit.cards.length, 1);
 assert.equal(granularUnit.questions.length, 1);
 assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").estimated_hours, 180);
 assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").description, "Formação revisada");
+const trackedHref = "https://example.com/guia_(edicao)";
+const trackedEndpoint = local + "/api/units/" + granularUnit.id + "/material-links";
+const tracked = await fetch(trackedEndpoint, {
+  method: "POST", headers: { Cookie: cookie("owner@example.test"), Origin: origin, "Content-Type": "application/json" },
+  body: JSON.stringify({ url: trackedHref, page: granularUnit.material[0].id, startedAt: Date.now() - 250, completed: true }),
+});
+assert.equal(tracked.status, 201, await tracked.clone().text());
+const visits = await (await fetch(trackedEndpoint, { headers: { Cookie: cookie("owner@example.test") } })).json();
+assert.equal(visits[0].url, trackedHref);
+assert.ok(visits[0].completedAt);
 const owner = "owner@example.test";
 const learner = "learner@example.test";
 const tutorRequest = (path, email, fields) => fetch(origin + path, {
