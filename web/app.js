@@ -1308,13 +1308,19 @@ function continueReading(unit, after) {
 }
 
 function confirmExternalReading(unit, link, next = false, quizPage) {
+  const location = '<p class="external-reading-address">' + escape(link.label || link.url) + '</p>';
   if (tutorView) {
-    window.open(link.url, '_blank', 'noopener,noreferrer');
+    readingDialog('Abrir material externo?', location + '<p>A conclusão desta leitura é registrada pelo pupilo.</p>', [
+      { label: 'Cancelar', run: dialog => dialog.close() },
+      { label: 'Abrir material', primary: true, run: dialog => {
+        window.open(link.url, '_blank', 'noopener,noreferrer');
+        dialog.close();
+      } },
+    ]);
     return;
   }
   const view = readingView?.unit === unit.id ? readingView : null;
   const page = quizPage ?? view.page;
-  const location = '<p class="external-reading-address">' + escape(link.label || link.url) + '</p>';
   readingDialog(next ? 'Próximo material externo' : 'Abrir material externo?',
     '<p>Você será direcionado a um material externo em outra aba. Ao terminar, feche essa aba e volte aqui. Deixe as próximas leituras para o Recall.md.</p>'
     + '<p>Ao voltar, confirme se concluiu a leitura.</p>' + location,
@@ -1393,6 +1399,7 @@ document.addEventListener('click', event => {
   const page = quizPage ?? readingView?.page;
   const link = unit && page && materialPageLinks(unit, page).find(item => item.url === anchor.href);
   if (link) confirmExternalReading(unit, link, false, quizPage);
+  else toast('Este link não está disponível para registrar a leitura. Reabra a ficha e tente novamente.');
 });
 
 document.addEventListener('change', event => {

@@ -377,7 +377,7 @@ assert.equal((await scopedApi(owner, "/units/" + scopedUnit.id, "PATCH", {
 })).status, 403);
 assert.equal((await scopedApi(owner, "/material/progress", "POST", { entries: [] })).status, 403);
 const scopedEdit = await scopedApi(owner, "/units/" + scopedUnit.id, "PATCH", {
-  version: scopedUnit.version, material: [{ title: "Nova página proposta", sections: [{ text: "Material" }] }],
+  version: scopedUnit.version, material: [{ title: "Nova página proposta", sections: [{ text: "Material https://example.com/pupilo" }] }],
 });
 assert.equal(scopedEdit.status, 202, await scopedEdit.clone().text());
 const { proposalId: editId } = await scopedEdit.json();
@@ -399,6 +399,23 @@ try {
   w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event("close")); };
   await runApp(w);
   assert.equal(select(".study-card").draggable, false);
+  let tutorOpened;
+  w.open = url => { tutorOpened = url; };
+  select(`[data-unit="${ficha.id}"]`).click();
+  const linkDeadline = Date.now() + 5000;
+  while (!select("#unit-body a[data-reading-link]")) {
+    assert.ok(Date.now() < linkDeadline, select("#toast").textContent);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  select("#unit-body a[data-reading-link]").click();
+  const external = select("#external-reading-dialog");
+  assert.ok(external.open);
+  assert.match(external.textContent, /conclusão desta leitura é registrada pelo pupilo/);
+  Array.from(external.querySelectorAll("button")).find(button => button.textContent === "Abrir material").click();
+  assert.equal(tutorOpened, "https://example.com/pupilo");
+  assert.equal(external.open, false);
+  assert.equal((await (await scopedApi(owner, "/units/" + ficha.id + "/material-links")).json()).length, 0);
+  select("#detail").close();
   select('[data-action="create"]').click();
   const form = select("#edit-form");
   assert.equal(form.elements.status.disabled, true);
