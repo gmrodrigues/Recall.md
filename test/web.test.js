@@ -348,3 +348,74 @@ test('Web DOM: Kanban ordena IDs numericamente e respeita a ordem definida no ca
   w.document.querySelector('[data-board-deck="Curso"]').click();
   assert.deepEqual(ids().slice(0, 3), ['RCL-10', 'RCL-2', 'RCL-1']);
 });
+
+test('Web DOM: abrir e fechar não move a ficha e links pendentes impedem sugerir Praticando', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'recall-reading-status-'));
+  const store = new Store(cwd);
+  store.init();
+  const url = 'https://example.test/leitura';
+  const unit = store.save({
+    title: 'Ler e consultar fontes',
+    material: [
+      { id: 'pagina-1', title: 'Primeira', sections: [{ text: 'Texto', links: [{ url, type: 'link' }] }] },
+      { id: 'pagina-2', title: 'Segunda', sections: [{ text: 'Texto' }] },
+    ],
+  });
+  const server = await serve(store, 0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const dom = new JSDOM(fs.readFileSync(new URL('../web/index.html', import.meta.url), 'utf8'), {
+    url: base, runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  w.fetch = (route, opts) => fetch(base + route, opts);
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    this.dispatchEvent(new w.Event('close'));
+  };
+  t.after(async () => {
+    w.close();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+  await runApp(w);
+  const $ = selector => w.document.querySelector(selector);
+  const until = async predicate => {
+    const deadline = Date.now() + 4000;
+    while (!predicate()) {
+      assert.ok(Date.now() < deadline, 'Tempo esgotado no fluxo de leitura');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  const open = async () => {
+    $('.study-card').click();
+    await until(() => $('#detail').open && $('#unit-body .material-progress progress')?.value);
+  };
+  const close = () => $('#detail .close-dialog').click();
+  await open();
+  close();
+  await until(() => !$('#detail').open);
+  assert.equal($('#study-status-dialog').open, false);
+  assert.equal(store.get(unit.id).status, 'A estudar');
+
+  await open();
+  $('[data-material-page="pagina-2"]').click();
+  close();
+  await until(() => $('#study-status-dialog').open);
+  assert.match($('#study-status-dialog').textContent, /Estudando/);
+  assert.match($('#study-status-dialog').textContent, /0 página\(s\) e 1 link\(s\)/);
+  $('#study-status-dialog form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => !$('#detail').open);
+  assert.equal(store.get(unit.id).status, 'Estudando');
+
+  const response = await fetch(base + `/api/units/${unit.id}/material-links`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page: 'pagina-1', url, startedAt: Date.now() - 1000 }),
+  });
+  assert.equal(response.status, 201);
+  await open();
+  $('[data-material-page="pagina-1"]').click();
+  close();
+  await until(() => $('#study-status-dialog').open);
+  assert.match($('#study-status-dialog').textContent, /Praticando/);
+});

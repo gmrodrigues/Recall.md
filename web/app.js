@@ -746,7 +746,7 @@ function assessmentFor(attempt, result) {
   return state.assessments.findLast(entry => entry.attempt === attempt.id && entry.question === result.question);
 }
 
-function studyStatusSuggestion(unit) {
+function studyStatusSuggestion(unit, visits) {
   const attempt = state.attempts.findLast(item => item.unit === unit.id);
   const results = new Map(attempt?.results.map(result =>
     [result.question, result.correct ?? assessmentFor(attempt, result)?.correct]) || []);
@@ -756,25 +756,46 @@ function studyStatusSuggestion(unit) {
       ? 'A tentativa mais recente teve uma resposta incorreta.'
       : 'A tentativa mais recente teve ' + errors + ' respostas incorretas.' } : null;
   }
+  const readThisTime = readingView?.unit === unit.id && readingView.interacted;
+  const hasMaterial = unit.material?.length || unit.description?.trim() || unit.sources?.length;
+  if (hasMaterial) {
+    const visited = new Set(reading.cached(unit.id)?.visited || []);
+    const pages = materialPages(unit);
+    const unreadPages = pages.filter(page => !visited.has(page.id)).length;
+    const unreadLinks = pages.flatMap(page => materialPageLinks(unit, page.id)
+      .filter(link => link.kind === 'link' && !visits.get(linkVisitKey(page.id, link.url))?.completedAt)).length;
+    if (unreadPages || unreadLinks) {
+      if (!readThisTime || unit.status === 'Estudando') return null;
+      return { status: 'Estudando', reason: `Pendências de material: ${unreadPages} página(s) e ${unreadLinks} link(s).` };
+    }
+  }
   let suggestion;
   if (unit.questions.length && unit.questions.every(question => results.get(question.id) === true)) {
     suggestion = { status: 'Concluído', reason: 'Você acertou todas as questões na tentativa mais recente.' };
   } else if (attempt) {
     suggestion = { status: 'Em revisão', reason: 'Você já fez uma tentativa do quiz, com questões erradas ou ainda sem autoavaliação.' };
-  } else if (unit.material?.length || unit.description?.trim() || unit.sources?.length) {
-    const visited = new Set(reading.cached(unit.id)?.visited || []);
-    const pages = materialPages(unit);
-    const count = pages.filter(page => visited.has(page.id)).length;
-    if (count === pages.length) suggestion = { status: 'Praticando', reason: 'Você visitou 100% das páginas do material.' };
-    else if (count) suggestion = { status: 'Estudando', reason: 'Você visitou ' + count + ' de ' + pages.length + ' páginas do material.' };
+  } else if (hasMaterial && readThisTime) {
+    suggestion = { status: 'Praticando', reason: 'Você concluiu todas as páginas e leituras externas.' };
   }
   return suggestion && state.statuses.indexOf(suggestion.status) > state.statuses.indexOf(unit.status) ? suggestion : null;
 }
 
-function closeStudyDetail() {
+async function closeStudyDetail() {
   const unit = state.units.find(item => item.id === selected);
-  const suggestion = unit && studyStatusSuggestion(unit);
   const detail = $('#detail');
+  const visits = new Map();
+  if (unit && unit.status !== 'Concluído' && materialPages(unit).some(page =>
+    materialPageLinks(unit, page.id).some(link => link.kind === 'link'))) {
+    try {
+      const records = await api('/api/units/' + enc(unit.id) + '/material-links');
+      for (const record of records) visits.set(linkVisitKey(record.page, record.url), record);
+    } catch {
+      const local = readingView?.unit === unit.id ? readingView.linkVisits : [];
+      for (const [key, record] of local) visits.set(key, record);
+    }
+    if (selected !== unit.id || !detail.open) return;
+  }
+  const suggestion = unit && studyStatusSuggestion(unit, visits);
   if (!suggestion) {
     detail.close();
     return;
@@ -793,7 +814,7 @@ function closeStudyDetail() {
     const submit = dialog.querySelector('[type=submit]');
     if (submit.disabled) return;
     const current = state.units.find(item => item.id === unit.id);
-    if (!current || studyStatusSuggestion(current)?.status !== status) {
+    if (!current || studyStatusSuggestion(current, visits)?.status !== status) {
       dialog.querySelector('.form-error').textContent = 'A sugestão mudou. Feche este diálogo e solicite novamente.';
       return;
     }
@@ -932,6 +953,7 @@ function selectReadingPage(page) {
   linkedReadingPage = page;
   updateRoute();
   readingView.navigated = true;
+  readingView.interacted = true;
   readingView.progress = reading.visit(unit.id, page, pages);
   $('#unit-body').innerHTML = renderMaterial(unit, page, readingView.progress, stageTime(unit.id));
   paintReadingLinks();
@@ -1308,7 +1330,10 @@ function confirmExternalReading(unit, link, next = false) {
               }
             }
             paintReadingLinks();
-            if (completed) continueReading(unit, link);
+            if (completed) {
+              view.interacted = true;
+              continueReading(unit, link);
+            }
             else {
               dialog.close();
               toast('Anotações salvas.');
@@ -1545,6 +1570,7 @@ document.addEventListener('click', e => {
       if (unit && view) {
         await view.linksReady;
         if (readingView !== view) return;
+        view.interacted = true;
         view.progress = reading.visit(unit.id, view.page, materialPages(unit).map(page => page.id));
         continueReading(unit);
       }
