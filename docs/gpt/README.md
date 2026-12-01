@@ -99,3 +99,19 @@ Para outro cliente MCP, procure uma opção de servidor remoto **Streamable HTTP
 com **OAuth** e use o mesmo endereço. A compatibilidade depende de como o cliente
 descobre e registra o OAuth. Confirme o login e uma consulta antes de considerar
 o cliente validado.
+
+
+## Ferramentas para cadastrar uma formação
+
+Todas as ferramentas de escrita pedem `study:write`. Use um `request_id`
+estável e distinto para cada operação. Guarde os IDs devolvidos pelas fichas.
+
+| Ferramenta | Operação |
+| --- | --- |
+| `criar_plano` | Cria o plano pelo nome, com descrição e carga horária opcionais. |
+| `criar_deck` | Cria o deck pelo nome. Plano e deck usam o mesmo catálogo. |
+| `criar_material` | Cria uma ficha com descrição, fontes e páginas de leitura. |
+| `criar_cartoes_em_lote` | Acrescenta cartões de frente e verso a uma ficha. |
+| `criar_questoes_em_lote` | Acrescenta questões objetivas e discursivas a uma ficha. Use índice a partir de zero para a alternativa correta. |
+| `atualizar_plano` | Atualiza a descrição ou a carga horária pelo nome atual do plano. |
+| `importar_material` | Reúne a criação de várias fichas e seus conteúdos em uma única transação. |

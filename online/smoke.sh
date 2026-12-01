@@ -76,11 +76,24 @@ const publicInitialize = await anonymousRpc("initialize", {
 });
 assert.equal(publicInitialize.status, 200, await publicInitialize.clone().text());
 const publicList = await (await anonymousRpc("tools/list")).json();
-assert.equal(publicList.result.tools.length, 4);
+const task = { request_id: "tool-smoke", plan: "Plano granular" };
+const granular = {
+  criar_plano: { ...task, description: "Formação", estimated_hours: 180 },
+  criar_deck: { request_id: "deck-smoke", name: "Plano granular" },
+  criar_material: { ...task, request_id: "material-smoke", title: "Módulo", material: [
+    { title: "Leitura", sections: [{ text: "Material inicial" }] },
+  ] },
+  criar_cartoes_em_lote: { ...task, request_id: "card-smoke", unit_id: "RCL-2",
+    cards: [{ front: "Pergunta", back: "Resposta" }] },
+  criar_questoes_em_lote: { ...task, request_id: "question-smoke", unit_id: "RCL-2",
+    questions: [{ type: "text", prompt: "Questão", answer: "Referência" }] },
+  atualizar_plano: { ...task, request_id: "update-smoke", description: "Formação revisada" },
+};
+assert.equal(publicList.result.tools.length, 10);
 for (const tool of publicList.result.tools) {
-  const isWrite = tool.name === "importar_material";
+  const isWrite = tool.name === "importar_material" || Object.hasOwn(granular, tool.name);
   assert.deepEqual(tool._meta.securitySchemes, [{ type: "oauth2", scopes: [isWrite ? "study:write" : "study:read"] }]);
-  const args = isWrite ? { request_id: "public-denied", plan: "Plano anônimo" } : {};
+  const args = granular[tool.name] ?? (isWrite ? { request_id: "public-denied", plan: "Plano anônimo" } : {});
   const { result } = await (await anonymousRpc("tools/call", { name: tool.name, arguments: args })).json();
   assert.equal(result.isError, true);
   assert.match(result._meta["mcp/www_authenticate"][0], isWrite ? /study:write/ : /study:read/);
@@ -99,7 +112,7 @@ const chatgptTools = await fetch(resource, {
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
 });
 assert.equal(chatgptTools.headers.get("Access-Control-Allow-Origin"), "https://chatgpt.com");
-assert.equal((await chatgptTools.json()).result.tools.length, 4);
+assert.equal((await chatgptTools.json()).result.tools.length, 10);
 const redirectUri = "http://127.0.0.1:18181/callback";
 const registration = await fetch(oauth.registration_endpoint, {
   method: "POST", headers: { "Content-Type": "application/json" },
@@ -156,7 +169,7 @@ const rpc = (method, params, token = access_token) => fetch(resource, {
 const initialize = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
 assert.equal(initialize.status, 200, await initialize.clone().text());
 const listed = await (await rpc("tools/list")).json();
-assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo", "importar_material"]);
+assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo", "importar_material", ...Object.keys(granular)]);
 assert.deepEqual(listed.result.tools[0]._meta.securitySchemes[0].scopes, ["study:read"]);
 for (const name of ["listar_planos", "cartoes_vencidos", "progresso_estudo"]) {
   const call = await (await rpc("tools/call", { name, arguments: {} })).json();
@@ -198,6 +211,23 @@ assert.deepEqual(finalState.decks.map(deck => deck.name), ["Godot piloto"]);
 const otherState = await (await fetch(local + "/api/state", { headers: { Cookie: cookie("learner@example.test") } })).json();
 assert.equal(otherState.units.length, 1);
 assert.equal(otherState.units[0].title, "Ficha de teste");
+for (const [name, args] of Object.entries(granular)) {
+  const denied = await (await rpc("tools/call", { name, arguments: args })).json();
+  assert.equal(denied.result.isError, true);
+  assert.match(denied.result._meta["mcp/www_authenticate"][0], /study:write/);
+  const added = await (await rpc("tools/call", { name, arguments: args }, writeGrant.access_token)).json();
+  assert.ok(added.result.structuredContent, JSON.stringify(added));
+  assert.equal(added.result.structuredContent.replay, false);
+  const retry = await (await rpc("tools/call", { name, arguments: args }, writeGrant.access_token)).json();
+  assert.equal(retry.result.structuredContent.replay, true);
+}
+const granularState = await (await fetch(local + "/api/state", { headers: { Cookie: cookie("owner@example.test") } })).json();
+const granularUnit = granularState.units.find(unit => unit.deck === "Plano granular");
+assert.equal(granularUnit.material[0].sections[0].text, "Material inicial");
+assert.equal(granularUnit.cards.length, 1);
+assert.equal(granularUnit.questions.length, 1);
+assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").estimated_hours, 180);
+assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").description, "Formação revisada");
 assert.equal((await rpc("tools/list", undefined, "invalid")).status, 401);
 const revoked = await fetch(oauth.revocation_endpoint, {
   method: "POST", body: new URLSearchParams({ client_id, token: refresh_token, token_type_hint: "refresh_token" }),

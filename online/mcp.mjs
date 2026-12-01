@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { approvedAccount, escape, page, redirect, session } from "./auth.mjs";
-import { importSchema, importStudyMaterial } from "./mcp-import.mjs";
+import { granularWriteTools, importSchema, importStudyMaterial, metadata } from "./mcp-import.mjs";
 import { RecallError } from "../src/core.js";
 import { oauthStorage } from "./oauth-storage.mjs";
 import { withWorkspace } from "./workspace.mjs";
@@ -122,7 +122,7 @@ function registerTools(server, env, email, scopes) {
   }
   list("listar_planos", {
     title: "Listar planos de estudo", description: "Lista apenas os planos ativos da conta autorizada.",
-  }, store => store.deckCatalog().filter(deck => deck.status === "active").map(({ name }) => ({ name })));
+  }, store => store.deckCatalog().filter(deck => deck.status === "active").map(deck => ({ name: deck.name, ...metadata(deck) })));
 
   list("cartoes_vencidos", {
     title: "Consultar cartões vencidos", description: "Lista cartões disponíveis para revisão na conta autorizada.",
@@ -146,20 +146,25 @@ function registerTools(server, env, email, scopes) {
       sessoes: store.studySessions().length,
     });
   }));
-  server.registerTool("importar_material", {
-    title: "Importar material de estudo em lote",
-    description: "Cria um plano de estudo e suas fichas com questões e cartões, ou acrescenta material a fichas existentes. Use quando o usuário pedir para cadastrar material. Reenvie a mesma request_id para repetir um lote sem duplicar.",
-    inputSchema: importSchema,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    _meta: { securitySchemes: [{ type: "oauth2", scopes: [writeScope] }] },
-  }, async input => {
-    try {
-      return await access(writeScope, store => result(importStudyMaterial(store, input)));
-    } catch (error) {
-      if (!(error instanceof RecallError)) throw error;
-      return { isError: true, content: [{ type: "text", text: error.message }] };
-    }
-  });
+  const writeTools = [[
+    "importar_material", "Importar material de estudo em lote",
+    "Cria um plano de estudo e suas fichas com questões e cartões, ou acrescenta material a fichas existentes. Use quando o usuário pedir para cadastrar material. Reenvie a mesma request_id para repetir um lote sem duplicar.",
+    importSchema, importStudyMaterial,
+  ], ...granularWriteTools];
+  for (const [name, title, description, inputSchema, write] of writeTools) {
+    server.registerTool(name, {
+      title, description, inputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      _meta: { securitySchemes: [{ type: "oauth2", scopes: [writeScope] }] },
+    }, async input => {
+      try {
+        return await access(writeScope, store => result(write(store, input)));
+      } catch (error) {
+        if (!(error instanceof RecallError)) throw error;
+        return { isError: true, content: [{ type: "text", text: error.message }] };
+      }
+    });
+  }
 }
 
 async function serveMcp(request, env, email, scopes = [], message) {
