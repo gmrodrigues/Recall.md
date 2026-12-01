@@ -20,6 +20,8 @@ function linkText(content, collect) {
   return output + escape(content.slice(end));
 }
 
+export const renderSource = source => linkText(source, classifyMaterialLink);
+
 function mediaMarkup(link) {
   const label = link.label || (link.kind === 'image' ? 'Imagem do material' : 'Vídeo do material');
   let media;

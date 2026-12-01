@@ -102,12 +102,14 @@ export function materialLinks(content) {
 }
 
 export function materialReferences(unit) {
+  const extra = [
+    ...(unit.material?.length && unit.description ? [unit.description] : []),
+    ...(unit.questions || []).map(question => question.source).filter(Boolean),
+  ];
   return [
     ...(unit.sources || []),
-    ...(unit.material?.length && unit.description
-      ? materialLinks(unit.description).map(({ url, label }) =>
-        label && !/[\[\]\n]/.test(label) ? `[${label}](<${url}>)` : url)
-      : []),
+    ...extra.flatMap(materialLinks).map(({ url, label }) =>
+      label && !/[\[\]\n]/.test(label) ? `[${label}](<${url}>)` : url),
   ];
 }
 

@@ -88,7 +88,7 @@ const granular = {
   criar_cartoes_em_lote: { ...task, request_id: "card-smoke", unit_id: "RCL-2",
     cards: [{ front: "Pergunta", back: "Resposta" }] },
   criar_questoes_em_lote: { ...task, request_id: "question-smoke", unit_id: "RCL-2",
-    questions: [{ type: "text", prompt: "Questão", answer: "Referência" }] },
+    questions: [{ type: "text", prompt: "Questão", answer: "Referência", source: "[Fonte oficial](https://example.com/quiz)" }] },
   atualizar_plano: { ...task, request_id: "update-smoke", description: "Formação revisada" },
 };
 const tutorId = "8ea54ae4-6415-4dde-b2ef-166746148dc0";
@@ -248,6 +248,43 @@ assert.equal(tracked.status, 201, await tracked.clone().text());
 const visits = await (await fetch(trackedEndpoint, { headers: { Cookie: cookie("owner@example.test") } })).json();
 assert.equal(visits[0].url, trackedHref);
 assert.ok(visits[0].completedAt);
+const quizHtml = await (await fetch(origin + "/", { headers: { Cookie: cookie("owner@example.test") } })).text();
+const quizWindow = new JSDOM(quizHtml, { url: origin + "/quadro", runScripts: "outside-only" }).window;
+try {
+  let opened;
+  quizWindow.open = url => { opened = url; };
+  quizWindow.fetch = (path, opts) => fetch(origin + path, {
+    ...opts, headers: { ...opts?.headers, Origin: origin, Cookie: cookie("owner@example.test") },
+  });
+  quizWindow.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  quizWindow.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new quizWindow.Event("close")); };
+  const pick = selector => quizWindow.document.querySelector(selector);
+  const deadline = Date.now() + 5000;
+  const waitFor = async predicate => {
+    while (!predicate()) {
+      assert.ok(Date.now() < deadline, pick("#toast").textContent);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  };
+  const confirm = label => Array.from(quizWindow.document.querySelectorAll("#external-reading-dialog button"))
+    .find(button => button.textContent.trim() === label).click();
+  await runApp(quizWindow);
+  pick(`[data-unit="${granularUnit.id}"]`).click();
+  await waitFor(() => pick('[data-tab="quiz"]'));
+  pick('[data-tab="quiz"]').click();
+  pick("#quiz-form textarea").value = "Meu rascunho";
+  const source = pick("#quiz-form .source a");
+  assert.equal(source.textContent, "Fonte oficialVisitado");
+  assert.equal(source.href, "https://example.com/quiz");
+  source.click();
+  confirm("Abrir material");
+  assert.equal(opened, source.href);
+  confirm("Concluí");
+  await waitFor(() => !source.querySelector(".material-link-state").hidden);
+  assert.equal(pick("#quiz-form textarea").value, "Meu rascunho");
+  const saved = await (await fetch(trackedEndpoint, { headers: { Cookie: cookie("owner@example.test") } })).json();
+  assert.ok(saved.some(entry => entry.url === source.href && entry.completedAt));
+} finally { quizWindow.close(); }
 const owner = "owner@example.test";
 const learner = "learner@example.test";
 const tutorRequest = (path, email, fields) => fetch(origin + path, {

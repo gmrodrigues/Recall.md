@@ -1,6 +1,6 @@
 import { confirmedSessions, sessionStatus, stageStatus } from './flow/model.js';
 import { DEFAULT_LINK_MINUTES, MIN_STUDY_MINUTES, materialLinkIdentity, materialPageLinks, materialPages } from './src/material.js';
-import { editReading, playMaterial, renderMaterial, renderStudyTime } from './material-view.js';
+import { editReading, playMaterial, renderMaterial, renderSource, renderStudyTime } from './material-view.js';
 import { readingProgress } from './reading-progress.js';
 import { probeVideo, sampleVideoDurations } from './video-metadata.js';
 
@@ -879,16 +879,18 @@ function renderUnitBody() {
   const u = state.units.find(u => u.id === selected), draft = quizDrafts.get(u.id) || {};
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   if (tab === 'material') openReading(u);
-  else if (readingView?.unit === u.id) paintReadingNotes(readingView.linkVisits);
+  else if (readingView?.unit === u.id && tab !== 'quiz') paintReadingNotes(readingView.linkVisits);
   else {
     const target = $('#unit-reading-notes');
     api('/api/units/' + enc(u.id) + '/material-links').then(visits => {
-      if (target.isConnected && tab !== 'material') {
-        paintReadingNotes(new Map(visits.map(visit => [linkVisitKey(visit.page, visit.url), visit])));
+      if (target.isConnected && selected === u.id && tab !== 'material') {
+        const records = new Map(visits.map(visit => [linkVisitKey(visit.page, visit.url), visit]));
+        paintReadingNotes(records);
+        if (tab === 'quiz') paintLinkBadges(records, materialPages(u)[0].id);
       }
     }).catch(error => { if (target.isConnected) toast(error.message); });
   }
-  if (tab === 'quiz') $('#unit-body').innerHTML = `<div class="panel-title"><h3>Pratique o que aprendeu</h3><button class="button secondary" data-action="add-question">${tutorView ? 'Propor questão' : '＋ Questão'}</button></div>${u.questions.length ? `<form id="quiz-form">${u.questions.map((q, i) => `<div class="question"><small>QUESTÃO ${i + 1} · ${q.type === 'choice' ? 'MÚLTIPLA ESCOLHA' : 'TEXTO LIVRE'}</small><h3>${escape(q.prompt)}</h3>${q.type === 'choice' ? q.options.map((o, n) => `<label class="option"><input type="radio" name="${escape(q.id)}" value="${n}" ${draft[q.id] === n ? 'checked' : ''} required>${escape(o)}</label>`).join('') : `<textarea name="${escape(q.id)}" rows="3" required aria-label="Sua resposta: ${escape(q.prompt)}" placeholder="Explique com suas palavras...">${escape(draft[q.id] ?? '')}</textarea>`}${q.source ? `<div class="source">Fonte: ${escape(q.source)}</div>` : ''}</div>`).join('')}<div class="toolbar"><button type="submit" class="button primary">Conferir respostas ↗</button><button type="button" class="button secondary" data-tab="history">Conferir suas tentativas anteriores</button></div></form><div id="quiz-feedback"></div>` : '<div class="empty">Adicione uma questão ou importe material pela CLI.</div>'}`;
+  if (tab === 'quiz') $('#unit-body').innerHTML = `<div class="panel-title"><h3>Pratique o que aprendeu</h3><button class="button secondary" data-action="add-question">${tutorView ? 'Propor questão' : '＋ Questão'}</button></div>${u.questions.length ? `<form id="quiz-form">${u.questions.map((q, i) => `<div class="question"><small>QUESTÃO ${i + 1} · ${q.type === 'choice' ? 'MÚLTIPLA ESCOLHA' : 'TEXTO LIVRE'}</small><h3>${escape(q.prompt)}</h3>${q.type === 'choice' ? q.options.map((o, n) => `<label class="option"><input type="radio" name="${escape(q.id)}" value="${n}" ${draft[q.id] === n ? 'checked' : ''} required>${escape(o)}</label>`).join('') : `<textarea name="${escape(q.id)}" rows="3" required aria-label="Sua resposta: ${escape(q.prompt)}" placeholder="Explique com suas palavras...">${escape(draft[q.id] ?? '')}</textarea>`}${q.source ? `<div class="source">Fonte: ${renderSource(q.source)}</div>` : ''}</div>`).join('')}<div class="toolbar"><button type="submit" class="button primary">Conferir respostas ↗</button><button type="button" class="button secondary" data-tab="history">Conferir suas tentativas anteriores</button></div></form><div id="quiz-feedback"></div>` : '<div class="empty">Adicione uma questão ou importe material pela CLI.</div>'}`;
   if (tab === 'cards') $('#unit-body').innerHTML = `<div class="panel-title"><h3>Cartões de memorização desta ficha</h3><button class="button secondary" data-action="add-card">${tutorView ? 'Propor cartão de memorização' : '＋ Cartão de memorização'}</button></div>${u.cards.map(c => `<div class="content-card"><strong>${escape(c.front)}</strong><details data-study-card="${escape(c.id)}"><summary>Ver resposta</summary><p>${escape(c.back)}</p></details><span class="deck-tag">${escape(c.deck)}</span>${originNoteButton(c.noteOrigin)}</div>`).join('') || '<div class="empty">Crie cartões manualmente ou a partir do gabarito de um quiz.</div>'}`;
   if (tab === 'history') $('#unit-body').innerHTML = `<h3>Tentativas preservadas</h3>${state.attempts.filter(a => a.unit === u.id).reverse().map(a => `<details class="content-card"><summary>${new Date(a.created).toLocaleString('pt-BR')} · ${a.results.length} questões</summary>${feedback(a)}</details>`).join('') || '<div class="empty">Suas tentativas aparecerão aqui depois de responder ao quiz.</div>'}`;
   if ($('#quiz-form')) $('#quiz-form').draftQuestions = u.questions;
@@ -949,7 +951,7 @@ function openReading(unit) {
 function updateReadingMeter(progress, pages) {
   const meter = $('#unit-body .material-progress progress');
   if (!meter) return;
-  const count = pages.filter(page => progress.visited.includes(page)).length;
+  const count = pages.filter(page => progress?.visited.includes(page)).length;
   meter.value = count;
   meter.nextElementSibling.textContent = count + ' de ' + pages.length + ' ' + (pages.length === 1 ? 'página visitada' : 'páginas visitadas');
 }
@@ -1203,9 +1205,13 @@ function readingNoteDraft(dialog) {
 function paintReadingLinks() {
   if (!readingView) return;
   paintReadingNotes(readingView.linkVisits);
-  if (tab !== 'material') return;
+  if (tab === 'material') paintLinkBadges(readingView.linkVisits, readingView.page);
+}
+
+function paintLinkBadges(visits, page, onlyUrl) {
   for (const anchor of document.querySelectorAll('#unit-body [data-reading-link]')) {
-    const record = readingView.linkVisits.get(linkVisitKey(readingView.page, anchor.href));
+    if (onlyUrl && anchor.href !== onlyUrl) continue;
+    const record = visits.get(linkVisitKey(page, anchor.href));
     const badge = anchor.querySelector('.material-link-state');
     badge.hidden = !record?.completedAt;
     if (record?.completedAt) {
@@ -1301,17 +1307,17 @@ function continueReading(unit, after) {
   ]);
 }
 
-function confirmExternalReading(unit, link, next = false) {
+function confirmExternalReading(unit, link, next = false, quizPage) {
   if (tutorView) {
     window.open(link.url, '_blank', 'noopener,noreferrer');
     return;
   }
-  const view = readingView;
-  const page = view.page;
+  const view = readingView?.unit === unit.id ? readingView : null;
+  const page = quizPage ?? view.page;
   const location = '<p class="external-reading-address">' + escape(link.label || link.url) + '</p>';
   readingDialog(next ? 'Próximo material externo' : 'Abrir material externo?',
     '<p>Você será direcionado a um material externo em outra aba. Ao terminar, feche essa aba e volte aqui. Deixe as próximas leituras para o Recall.md.</p>'
-    + '<p>Ao voltar, diga se completou o material para seguir para a próxima leitura.</p>' + location,
+    + '<p>Ao voltar, confirme se concluiu a leitura.</p>' + location,
     [{ label: 'Cancelar', run: dialog => dialog.close() }, { label: 'Abrir material', primary: true,
       run: () => {
         const startedAt = Date.now();
@@ -1334,23 +1340,29 @@ function confirmExternalReading(unit, link, next = false) {
                 throw new Error('O servidor não confirmou as anotações. Abra a versão atualizada do Recall.md antes de tentar novamente.');
               }
             }
-            if (readingView !== view || !dialog.open) return;
+            if (selected !== unit.id || !dialog.open) return;
+            const visits = view?.linkVisits ?? new Map();
             const identity = materialLinkIdentity(link);
             for (const item of materialPages(unit)) {
               for (const related of materialPageLinks(unit, item.id)) {
                 if (materialLinkIdentity(related) === identity) {
-                  view.linkVisits.set(linkVisitKey(item.id, related.url), { ...saved, page: item.id, url: related.url });
+                  visits.set(linkVisitKey(item.id, related.url), { ...saved, page: item.id, url: related.url });
                 }
               }
             }
-            paintReadingLinks();
-            if (completed) {
-              view.interacted = true;
-              continueReading(unit, link);
-            }
-            else {
+            if (quizPage) {
+              if (tab === 'quiz' && completed) paintLinkBadges(visits, page, link.url);
               dialog.close();
-              toast('Anotações salvas.');
+              toast(completed ? 'Leitura registrada.' : 'Anotações salvas.');
+            } else if (readingView === view) {
+              paintReadingLinks();
+              if (completed) {
+                view.interacted = true;
+                continueReading(unit, link);
+              } else {
+                dialog.close();
+                toast('Anotações salvas.');
+              }
             }
           } catch (error) {
             dialog.querySelector('.form-error').textContent = error.message;
@@ -1377,8 +1389,10 @@ document.addEventListener('click', event => {
   if (!anchor) return;
   event.preventDefault();
   const unit = state.units.find(item => item.id === selected);
-  const link = unit && readingView && materialPageLinks(unit, readingView.page).find(item => item.url === anchor.href);
-  if (link) confirmExternalReading(unit, link);
+  const quizPage = tab === 'quiz' && unit ? materialPages(unit)[0].id : undefined;
+  const page = quizPage ?? readingView?.page;
+  const link = unit && page && materialPageLinks(unit, page).find(item => item.url === anchor.href);
+  if (link) confirmExternalReading(unit, link, false, quizPage);
 });
 
 document.addEventListener('change', event => {
