@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import worker from "../online/worker.mjs";
 
 test("email login, account approval, daily reminder and seven-day session", async () => {
@@ -11,6 +12,7 @@ test("email login, account approval, daily reminder and seven-day session", asyn
   db.exec(readFileSync(new URL("../online/migrations/0004_oauth_continuations.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../online/migrations/0005_oauth_storage.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../online/migrations/0006_tutoring.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../online/migrations/0007_open_tutoring_invites.sql", import.meta.url), "utf8"));
   const messages = [];
   const origin = "https://recall.example";
   const env = {
@@ -118,5 +120,13 @@ test("email login, account approval, daily reminder and seven-day session", asyn
     revision: schedule.revision, milestone: { name: "Capítulo 1", units: [unit.id] },
   })).status, 201);
   assert.equal((await (await api("/api/state", "GET", learnerCookie)).json()).schedule.milestones[0].name, "Capítulo 1");
+  const legacyInvite = randomBytes(32).toString("base64url");
+  db.prepare("INSERT INTO tutorships VALUES (?, ?, ?, 'pending', ?, ?)").run(
+    randomUUID(), env.MASTER_LOGIN, "learner@example.com",
+    createHash("sha256").update(legacyInvite).digest("base64url"), Math.floor(Date.now() / 1000) + 300,
+  );
+  const invitationPath = "/tutoria/convite/" + legacyInvite;
+  assert.equal((await request(invitationPath, {}, masterCookie)).status, 404);
+  assert.equal((await request(invitationPath, {}, learnerCookie)).status, 303);
   db.close();
 });

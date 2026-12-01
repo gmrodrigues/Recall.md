@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ensure, RecallError, STATUSES } from "../src/core.js";
 import { materialPages, materialPageLinks } from "../src/material.js";
-import { approvedAccount, base64url, digest, emailPattern, escape, page, redirect } from "./auth.mjs";
+import { approvedAccount, base64url, digest, escape, page, redirect } from "./auth.mjs";
 import { moduleFields } from "./mcp-import.mjs";
 import { progress } from "./progress.mjs";
 import { withWorkspace } from "./workspace.mjs";
@@ -113,47 +113,79 @@ export async function proposeTutoringContent(env, tutor, id, { proposalId, unitI
   }, { tutor, relationshipId: row.id });
 }
 
-async function invite(env, viewer, form, requested) {
-  const other = field(form, "email").trim().toLowerCase();
-  ensure(other.length <= 254 && emailPattern.test(other) && other !== viewer
-    && await approvedAccount(other, env), "Informe o e-mail de outra conta autorizada.");
-  if (requested) {
-    await env.DB.prepare(`INSERT INTO tutorships (id, tutor, pupil, state, expires_at)
-      VALUES (?, ?, ?, 'requested', 0) ON CONFLICT(tutor, pupil) DO UPDATE SET
-      id = excluded.id, state = 'requested' WHERE tutorships.state = 'ended'
-      OR (tutorships.state = 'pending' AND tutorships.expires_at <= ?)`)
-      .bind(crypto.randomUUID(), other, viewer, now()).run();
+async function invite(env, viewer, role) {
+  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const time = now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM tutoring_invites WHERE expires_at <= ?").bind(time),
+    env.DB.prepare(`INSERT INTO tutoring_invites (id, creator, recipient_role, token_digest, expires_at)
+      VALUES (?, ?, ?, ?, ?)`).bind(crypto.randomUUID(), viewer, role, await digest(token), time + 7 * 86400),
+  ]);
+  const url = env.PUBLIC_ORIGIN + home + "/convite/" + token;
+  return screen("Convite de tutoria", `<p>Compartilhe este link com quem você quer convidar para ser seu
+    ${role === "tutor" ? "tutor" : "pupilo"}. O link expira em sete dias e pode ser aceito uma vez.</p>
+    <input type="url" aria-label="Link do convite" size="60" readonly value="${escape(url)}">`);
+}
+
+async function acceptLegacyInvite(env, viewer, hash, form) {
+  const guard = "token_digest = ? AND pupil = ? AND expires_at > ? AND state = 'pending'";
+  const args = [hash, viewer, now()];
+  const row = await env.DB.prepare(`SELECT tutor FROM tutorships WHERE ${guard}`).bind(...args).first();
+  ensure(row && await approvedAccount(row.tutor, env), "Convite inválido, já usado ou expirado.", 404);
+  if (!form) return inviteConfirmation(row.tutor, false);
+  const accepted = await env.DB.prepare(`UPDATE tutorships SET state = 'active', token_digest = NULL
+    WHERE ${guard} RETURNING id`).bind(...args).first();
+  ensure(accepted, "Convite inválido, já usado ou expirado.", 404);
+  return redirect(home);
+}
+
+function inviteConfirmation(email, asTutor) {
+  const creator = escape(email);
+  return screen(asTutor ? "Aceitar ser tutor" : "Aceitar tutor",
+    `<p>${asTutor ? `Aceitar ser tutor de ${creator}?` : `Aceitar ${creator} como tutor?`}</p>
+    <p>${asTutor ? "Você poderá acompanhar o progresso do pupilo e propor conteúdo para aprovação."
+      : "Seu tutor poderá acompanhar seu progresso e propor conteúdo para você aprovar."}</p>
+    <form method="post"><button>Aceitar convite</button></form>`);
+}
+
+async function acceptInvite(env, viewer, token, form) {
+  const hash = await digest(token);
+  const unavailable = "Convite inválido, já usado ou expirado.";
+  const row = await env.DB.prepare(`SELECT id, creator, recipient_role FROM tutoring_invites
+    WHERE token_digest = ? AND expires_at > ? AND creator <> ?`).bind(hash, now(), viewer).first();
+  if (!row) return acceptLegacyInvite(env, viewer, hash, form);
+  ensure(await approvedAccount(row.creator, env), unavailable, 404);
+  const asTutor = row.recipient_role === "tutor";
+  const [tutor, pupil] = asTutor ? [viewer, row.creator] : [row.creator, viewer];
+  if (form) {
+    const [accepted] = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO tutorships (id, tutor, pupil, state, expires_at)
+        SELECT id, ?, ?, 'active', 0 FROM tutoring_invites WHERE token_digest = ? AND expires_at > ?
+        ON CONFLICT(tutor, pupil) DO UPDATE SET id = excluded.id, state = 'active',
+          token_digest = NULL, expires_at = 0 WHERE tutorships.state <> 'active'`)
+        .bind(tutor, pupil, hash, now()),
+      env.DB.prepare(`DELETE FROM tutoring_invites WHERE token_digest = ? AND
+        EXISTS (SELECT 1 FROM tutorships WHERE id = ? AND tutor = ? AND pupil = ? AND state = 'active')`)
+        .bind(hash, row.id, tutor, pupil),
+    ]);
+    ensure(accepted.meta.changes === 1, "Convite indisponível ou tutoria já ativa entre essas contas.", 409);
     return redirect(home);
   }
-  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const row = await env.DB.prepare(`INSERT INTO tutorships (id, tutor, pupil, state, token_digest, expires_at)
-    VALUES (?, ?, ?, 'pending', ?, ?) ON CONFLICT(tutor, pupil) DO UPDATE SET
-    id = excluded.id, state = 'pending', token_digest = excluded.token_digest, expires_at = excluded.expires_at
-    WHERE tutorships.state <> 'active' RETURNING id`)
-    .bind(crypto.randomUUID(), viewer, other, await digest(token), now() + 7 * 86400).first();
-  ensure(row, "Já existe uma tutoria ativa para esse pupilo.", 409);
-  const url = env.PUBLIC_ORIGIN + home + "/convite/" + token;
-  return screen("Convite de tutoria", `<p>Envie este link a ${escape(other)}. O convite expira em sete dias.</p>
-    <input type="url" aria-label="Link do convite" size="60" readonly value="${escape(url)}">`);
+  return inviteConfirmation(row.creator, asTutor);
 }
 
 async function dashboard(env, viewer) {
   const { results: rows } = await env.DB.prepare(`SELECT id, tutor, pupil, state FROM tutorships
     WHERE (tutor = ? OR pupil = ?) AND state <> 'ended' ORDER BY tutor, pupil`).bind(viewer, viewer).all();
-  const requests = rows.filter(row => row.state === "requested" && row.tutor === viewer);
   const proposals = await withWorkspace(env.DB, viewer, store => store.values(kind).filter(p => p.state === "pending"));
   const list = items => items.length ? `<ul>${items.map(item => `<li>${item}</li>`).join("")}</ul>` : "<p>Nenhum.</p>";
-  const emailForm = (action, label, name) => `<form method="post" action="${home}/${action}">
-    <label>${label} <input type="email" name="email" required maxlength="254"></label><button>${name}</button></form>`;
   const end = row => button(`${home}/vinculo/${row.id}/encerrar`, "Encerrar tutoria");
   return screen("Tutoria", `<h2>Meus tutores</h2>${list(rows.filter(row => row.pupil === viewer && row.state === "active")
     .map(row => escape(row.tutor) + end(row)))}
-    ${emailForm("pedir", "E-mail do tutor", "Pedir tutoria")}
+    ${button(home + "/pedir", "Gerar convite para um tutor")}
     <h2>Meus pupilos</h2>${list(rows.filter(row => row.tutor === viewer && row.state === "active")
     .map(row => `<a href="${linkToPupil(row.id)}">${escape(row.pupil)}</a>` + end(row)))}
-    ${emailForm("convidar", "E-mail do pupilo", "Gerar link de convite")}
-    <h2>Pedidos recebidos</h2>${list(requests.map(row => escape(row.pupil)
-    + button(home + "/convidar", "Gerar link", hidden("email", row.pupil))))}
+    ${button(home + "/convidar", "Gerar convite para um pupilo")}
     <h2>Propostas para meu estudo</h2>${list(proposals.map(p =>
     `<a href="${linkToProposal(p.id)}">${escape(p.patch.title ?? p.unitId)} · ${escape(p.tutor)}</a>`))}`);
 }
@@ -240,21 +272,10 @@ export async function tutoringRoutes(request, env, viewer) {
       catch { throw new RecallError("Formulário inválido."); }
     }
     if (url.pathname === home && !form) return await dashboard(env, viewer);
-    if (form && !parameter && ["pedir", "convidar"].includes(section)) return await invite(env, viewer, form, section === "pedir");
-    if (invitation) {
-      const args = [await digest(parameter), viewer, now()];
-      const guard = "token_digest = ? AND pupil = ? AND expires_at > ? AND state = 'pending'";
-      const row = await env.DB.prepare(`SELECT tutor FROM tutorships WHERE ${guard}`).bind(...args).first();
-      ensure(row && await approvedAccount(row.tutor, env), "Convite inválido, já usado ou expirado.", 404);
-      if (form) {
-        const accepted = await env.DB.prepare(`UPDATE tutorships SET state = 'active', token_digest = NULL
-          WHERE ${guard} RETURNING id`).bind(...args).first();
-        ensure(accepted, "Convite inválido, já usado ou expirado.", 404);
-      }
-      return form ? redirect(home) : screen("Aceitar tutor", `<p>Aceitar ${escape(row.tutor)} como tutor?</p>
-        <p>Esta pessoa poderá acompanhar seu progresso e enviar propostas de conteúdo para você aprovar.</p>
-        <form method="post"><button>Aceitar tutor</button></form>`);
+    if (form && !parameter && ["pedir", "convidar"].includes(section)) {
+      return await invite(env, viewer, section === "pedir" ? "tutor" : "pupil");
     }
+    if (invitation) return await acceptInvite(env, viewer, parameter, form);
     if (uuid.test(parameter ?? "")) {
       if (!action && section === "pupilo") return await pupilPage(env, viewer, parameter, url, form);
       if (!action && section === "proposta") return await reviewProposal(env, viewer, parameter, form);

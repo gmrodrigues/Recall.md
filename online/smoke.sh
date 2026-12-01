@@ -253,11 +253,12 @@ const tutorCall = async (name, args, token = tutoringGrant.access_token) =>
 assert.equal((await tutorCall("listar_pupilos", {}, access_token)).isError, true);
 await tutorRequest("/login", learner, { email: learner });
 await tutorRequest("/admin/approvals", owner, { email: learner });
-assert.equal((await tutorRequest("/tutoria/pedir", learner, { email: owner })).status, 303);
-assert.match(await (await tutorRequest("/tutoria", owner)).text(), /Pedidos recebidos[\s\S]*learner@example.test/);
-const invite = await tutorRequest("/tutoria/convidar", owner, { email: learner });
-assert.equal(invite.status, 200, await invite.clone().text());
-const invitePath = new URL((await invite.text()).match(/aria-label="Link do convite"[^>]+value="([^"]+)"/)[1]).pathname;
+const invitePathFor = async (path, email) => {
+  const response = await tutorRequest(path, email, {});
+  assert.equal(response.status, 200, await response.clone().text());
+  return new URL((await response.text()).match(/aria-label="Link do convite"[^>]+value="([^"]+)"/)[1]).pathname;
+};
+const invitePath = await invitePathFor("/tutoria/convidar", owner);
 assert.equal((await tutorCall("listar_pupilos", {})).structuredContent.items.length, 0);
 assert.equal((await tutorRequest(invitePath, owner, {})).status, 404);
 assert.equal((await tutorRequest(invitePath, learner)).status, 200);
@@ -302,6 +303,15 @@ assert.equal((await pupilState()).length, 2);
 assert.equal((await tutorRequest("/tutoria/vinculo/" + vinculo_id + "/encerrar", learner, {})).status, 303);
 assert.equal((await tutorCall("progresso_pupilo", { vinculo_id })).isError, true);
 assert.equal((await tutorCall("propor_conteudo_pupilo", proposal)).isError, true);
+const openTutorInvite = await invitePathFor("/tutoria/pedir", learner);
+assert.equal((await tutorRequest(openTutorInvite, learner, {})).status, 404);
+assert.match(await (await tutorRequest(openTutorInvite, owner)).text(), /Aceitar ser tutor de learner@example.test/);
+const accepts = await Promise.all([tutorRequest(openTutorInvite, owner, {}), tutorRequest(openTutorInvite, owner, {})]);
+assert.equal(accepts.filter(response => response.status === 303).length, 1);
+assert.equal((await tutorRequest(openTutorInvite, owner, {})).status, 404);
+const [reopened] = (await tutorCall("listar_pupilos", {})).structuredContent.items;
+assert.equal(reopened.pupilo, learner);
+assert.notEqual(reopened.vinculo_id, vinculo_id);
 assert.equal((await rpc("tools/list", undefined, "invalid")).status, 401);
 const revoked = await fetch(oauth.revocation_endpoint, {
   method: "POST", body: new URLSearchParams({ client_id, token: refresh_token, token_type_hint: "refresh_token" }),

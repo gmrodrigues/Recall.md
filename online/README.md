@@ -48,10 +48,10 @@ Local Backlog.md files are available through the desktop installation.
 
 ## Tutoria
 
-Em **Tutoria**, o aluno pode pedir acompanhamento a outra conta autorizada. O
-tutor gera um link individual, válido por sete dias, e o envia ao pupilo. O
-vínculo começa quando o destinatário aceita o convite com a própria conta.
-Qualquer participante pode encerrar o vínculo.
+Em **Tutoria**, qualquer conta autorizada pode gerar um link para convidar
+alguém a ser seu tutor ou seu pupilo. O link independe de e-mail e vale por sete
+dias. A primeira outra conta autorizada que aceitar assume o papel indicado e
+consome o link. Qualquer participante pode encerrar o vínculo.
 
 O tutor acompanha o quadro do pupilo, com páginas vistas, links concluídos,
 tentativas, revisões e sessões. Pode propor novas fichas e edições. O pupilo
