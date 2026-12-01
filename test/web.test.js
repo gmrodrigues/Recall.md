@@ -319,3 +319,32 @@ test('Web DOM: fechamento tardio do detalhe não apaga uma revisão já iniciada
  $('#detail').dispatchEvent(new w.Event('close'));
  assert.ok($('#reveal'));$('#reveal').click();assert.equal($('#card-back').hidden,false);
 });
+
+test('Web DOM: Kanban ordena IDs numericamente e respeita a ordem definida no capítulo', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'recall-board-order-'));
+  const store = new Store(cwd);
+  store.init();
+  for (let number = 1; number <= 12; number++) {
+    store.save({ title: `Módulo ${number}`, deck: 'Curso' });
+  }
+  store.saveMilestone(store.scheduleSnapshot().revision, {
+    name: 'Capítulo', units: ['RCL-10', 'RCL-2', 'RCL-1'],
+  });
+  const server = await serve(store, 0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const dom = new JSDOM(fs.readFileSync(new URL('../web/index.html', import.meta.url), 'utf8'), {
+    url: base, runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  w.fetch = (url, opts) => fetch(base + url, opts);
+  t.after(async () => {
+    w.close();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+  await runApp(w);
+  const ids = () => [...w.document.querySelectorAll('.study-card')].map(card => card.dataset.unit);
+  assert.deepEqual(ids(), Array.from({ length: 12 }, (_, index) => `RCL-${index + 1}`));
+  w.document.querySelector('[data-board-deck="Curso"]').click();
+  assert.deepEqual(ids().slice(0, 3), ['RCL-10', 'RCL-2', 'RCL-1']);
+});

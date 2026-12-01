@@ -7,6 +7,7 @@ import { probeVideo, sampleVideoDurations } from './video-metadata.js';
 const $ = s => document.querySelector(s);
 const escape = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const enc = encodeURIComponent;
+const compareUnitIds = new Intl.Collator('pt-BR', { numeric: true }).compare;
 const chartUnmounts = new Map();
 let ganttAssets;
 
@@ -657,7 +658,7 @@ function renderLanes() {
   };
   const board = $('#board');
   board.innerHTML = state.statuses.map((status, index) => {
-    const list = units.filter(unit => unit.status === status);
+    const list = units.filter(unit => unit.status === status).sort((left, right) => compareUnitIds(left.id, right.id));
     return `<section class="lane" data-status="${escape(status)}" aria-labelledby="lane-title-${index}">
       <header class="lane-heading">
         <span class="lane-dot" aria-hidden="true"></span>
