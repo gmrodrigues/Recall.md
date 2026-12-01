@@ -6,11 +6,14 @@ import { approvedAccount, escape, page, redirect, session } from "./auth.mjs";
 import { granularWriteTools, importSchema, importStudyMaterial, metadata } from "./mcp-import.mjs";
 import { RecallError } from "../src/core.js";
 import { oauthStorage } from "./oauth-storage.mjs";
+import { proposeTutoringContent, tutoringContent, tutoringProgress, tutoringPupils } from "./tutoring.mjs";
 import { withWorkspace } from "./workspace.mjs";
 
 const scope = "study:read";
 const writeScope = "study:write";
-const supportedScopes = [scope, writeScope];
+const tutorRead = "tutoring:read";
+const tutorWrite = "tutoring:write";
+const supportedScopes = [scope, writeScope, tutorRead, tutorWrite];
 const authPath = "/oauth/authorize";
 const headers = { "Cache-Control": "no-store" };
 const unauthorized = () => new Response("A conta não está autorizada.", { status: 403, headers });
@@ -55,8 +58,10 @@ async function authorize(request, env) {
       const response = page("Autorizar acesso ao Recall Online", `
 <p><strong>${escape(client.clientName)}</strong> pede acesso à conta ${escape(email)}.</p>
 <ul>
-${parsed.scope.includes(scope) ? "<li>Ler planos, cartões vencidos e progresso.</li>" : ""}
-${parsed.scope.includes(writeScope) ? "<li>Criar planos e fichas e acrescentar questões e cartões ao seu espaço.</li>" : ""}
+${parsed.scope.includes(scope) ? "<li>Ler planos, cartões vencidos e progresso da sua conta.</li>" : ""}
+${parsed.scope.includes(writeScope) ? "<li>Criar planos e fichas no seu espaço.</li>" : ""}
+${parsed.scope.includes(tutorRead) ? "<li>Listar vínculos ativos e consultar o progresso dos seus pupilos.</li>" : ""}
+${parsed.scope.includes(tutorWrite) ? "<li>Enviar propostas de conteúdo aos seus pupilos para aprovação.</li>" : ""}
 </ul>
 <p>Destino da autorização: <strong>${escape(client.redirectHost)}</strong>.</p>
 ${client.redirectIsLoopback ? "<p>Continue apenas se tiver iniciado a conexão em um aplicativo neste computador.</p>" : ""}
@@ -98,8 +103,11 @@ ${client.redirectIsLoopback ? "<p>Continue apenas se tiver iniciado a conexão e
 
 function registerTools(server, env, email, scopes) {
   const access = (required, run) => {
-    if (email && scopes.includes(required)) return withWorkspace(env.DB, email, run);
-    const action = required === writeScope ? "criar material" : "consultar seus dados";
+    if (email && scopes.includes(required)) return run();
+    const action = {
+      [scope]: "consultar seus dados", [writeScope]: "criar material",
+      [tutorRead]: "consultar seus pupilos", [tutorWrite]: "enviar propostas aos seus pupilos",
+    }[required];
     const metadata = env.PUBLIC_ORIGIN + "/.well-known/oauth-protected-resource/mcp";
     return {
       isError: true,
@@ -107,7 +115,7 @@ function registerTools(server, env, email, scopes) {
       _meta: { "mcp/www_authenticate": [`Bearer resource_metadata="${metadata}", scope="${required}"`] },
     };
   };
-  const read = run => access(scope, run);
+  const read = run => access(scope, () => withWorkspace(env.DB, email, run));
   const pagination = {
     limit: z.number().int().min(1).max(50).optional(),
     offset: z.number().int().min(0).max(100000).optional(),
@@ -146,6 +154,41 @@ function registerTools(server, env, email, scopes) {
       sessoes: store.studySessions().length,
     });
   }));
+  const relationship = { vinculo_id: z.uuid().describe("ID do vínculo ativo retornado por listar_pupilos.") };
+  const tutorTools = [
+    ["listar_pupilos", "Listar pupilos", "Lista somente os pupilos com tutoria ativa nesta conta.",
+      tutorRead, pagination, ({ limit = 20, offset = 0 }) => tutoringPupils(env, email, limit, offset)],
+    ["progresso_pupilo", "Consultar progresso do pupilo", "Mostra as fichas, versões e o progresso de leitura, prática e revisão de um pupilo ativo.",
+      tutorRead, { ...relationship, ...pagination }, ({ vinculo_id, limit = 20, offset = 0 }) =>
+        tutoringProgress(env, email, vinculo_id, limit, offset)],
+    ["propor_conteudo_pupilo", "Enviar proposta de conteúdo ao pupilo",
+      "Propõe ficha nova ou edição para aprovação do pupilo. Para editar, informe ficha_id e versao de progresso_pupilo.",
+      tutorWrite, {
+        ...relationship,
+        proposta_id: z.uuid().describe("Gere um UUID por proposta. Reutilize o mesmo UUID e conteúdo em caso de repetição."),
+        ficha_id: z.string().regex(/^RCL-\d+$/).optional(),
+        versao: z.string().min(1).max(128).optional(),
+        conteudo: tutoringContent.describe("Título, descrição, páginas, fontes, questões ou cartões. Para editar, envie somente os campos alterados."),
+      }, async ({ vinculo_id, proposta_id, ficha_id, versao, conteudo }) => {
+        const proposal = await proposeTutoringContent(env, email, vinculo_id, {
+          proposalId: proposta_id, unitId: ficha_id ?? null, version: versao ?? null, content: conteudo,
+        });
+        return { proposta_id: proposal.id, estado: proposal.state, ficha_id: proposal.unitId };
+      }],
+  ];
+  for (const [name, title, description, required, inputSchema, run] of tutorTools) {
+    server.registerTool(name, {
+      title, description, inputSchema,
+      annotations: { ...toolsMeta.annotations, readOnlyHint: required === tutorRead },
+      _meta: { securitySchemes: [{ type: "oauth2", scopes: [required] }] },
+    }, async input => {
+      try { return await access(required, async () => result(await run(input))); }
+      catch (error) {
+        if (!(error instanceof RecallError)) throw error;
+        return { isError: true, content: [{ type: "text", text: error.message }] };
+      }
+    });
+  }
   const writeTools = [[
     "importar_material", "Importar material de estudo em lote",
     "Cria um plano de estudo e suas fichas com questões e cartões, ou acrescenta material a fichas existentes. Use quando o usuário pedir para cadastrar material. Reenvie a mesma request_id para repetir um lote sem duplicar.",
@@ -158,7 +201,7 @@ function registerTools(server, env, email, scopes) {
       _meta: { securitySchemes: [{ type: "oauth2", scopes: [writeScope] }] },
     }, async input => {
       try {
-        return await access(writeScope, store => result(write(store, input)));
+        return await access(writeScope, () => withWorkspace(env.DB, email, store => result(write(store, input))));
       } catch (error) {
         if (!(error instanceof RecallError)) throw error;
         return { isError: true, content: [{ type: "text", text: error.message }] };

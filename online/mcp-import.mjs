@@ -35,7 +35,7 @@ const content = {
   cards: z.array(card).max(100).optional(),
 };
 
-const moduleFields = {
+export const moduleFields = {
   title: z.string().trim().min(1).max(200),
   description: z.string().max(100000).optional(),
   sources: z.array(z.string().max(4000)).max(30).optional(),

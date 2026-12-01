@@ -41,6 +41,13 @@ class Workspace extends Store {
     this.put("unit", data.id, { ...data, file, description, version: crypto.randomUUID() });
   }
 
+  validateUnit(input, id) {
+    const records = this.records;
+    this.records = new Map(records);
+    try { this.save(input, id); }
+    finally { this.records = records; }
+  }
+
   events(kind, unit) {
     return this.values(kind).filter(event => !unit || event.unit === unit)
       .sort((a, b) => a.created.localeCompare(b.created));
@@ -66,19 +73,25 @@ class Workspace extends Store {
   }
 }
 
-export async function withWorkspace(db, owner, run) {
-  let snapshot = await db.prepare(`SELECT w.project_id, w.revision, r.kind, r.id, r.data
-    FROM study_workspaces w LEFT JOIN study_records r ON r.owner = w.owner WHERE w.owner = ?`)
-    .bind(owner).all();
+export async function withWorkspace(db, owner, run, { tutor, relationshipId } = {}) {
+  const relationship = tutor
+    ? " AND EXISTS (SELECT 1 FROM tutorships WHERE tutor = ? AND pupil = ? AND id = ? AND state = 'active')"
+    : "";
+  const members = tutor ? [tutor, owner, relationshipId] : [];
+  const read = () => db.prepare(`SELECT w.project_id, w.revision, r.kind, r.id, r.data
+    FROM study_workspaces w LEFT JOIN study_records r ON r.owner = w.owner WHERE w.owner = ?` + relationship)
+    .bind(owner, ...members).all();
+  let snapshot = await read();
   if (!snapshot.results.length) {
-    await db.prepare("INSERT OR IGNORE INTO study_workspaces (owner, project_id) VALUES (?, ?)")
-      .bind(owner, crypto.randomUUID()).run();
-    return withWorkspace(db, owner, run);
+    await db.prepare("INSERT OR IGNORE INTO study_workspaces (owner, project_id) SELECT ?, ? WHERE 1 = 1" + relationship)
+      .bind(owner, crypto.randomUUID(), ...members).run();
+    snapshot = await read();
+    ensure(snapshot.results.length, "Espaço indisponível.", 404);
   }
   const { project_id: projectId, revision } = snapshot.results[0];
   const workspace = new Workspace(projectId, snapshot.results.filter(row => row.kind !== null));
   const result = await run(workspace);
-  const guard = "EXISTS (SELECT 1 FROM study_workspaces WHERE owner = ? AND revision = ?)";
+  const guard = "EXISTS (SELECT 1 FROM study_workspaces WHERE owner = ? AND revision = ?)" + relationship;
   const writes = [];
   for (const [key, data] of workspace.records) {
     if (workspace.original.get(key) === data) continue;
@@ -87,17 +100,17 @@ export async function withWorkspace(db, owner, run) {
     writes.push(db.prepare(`INSERT INTO study_records (owner, kind, id, data)
       SELECT ?, ?, ?, ? WHERE ${guard}
       ON CONFLICT (owner, kind, id) DO UPDATE SET data = excluded.data`)
-      .bind(owner, kind, id, data, owner, revision));
+      .bind(owner, kind, id, data, owner, revision, ...members));
   }
   for (const key of workspace.original.keys()) {
     if (workspace.records.has(key)) continue;
     const [kind, id] = JSON.parse(key);
     writes.push(db.prepare(`DELETE FROM study_records WHERE owner = ? AND kind = ? AND id = ? AND ${guard}`)
-      .bind(owner, kind, id, owner, revision));
+      .bind(owner, kind, id, owner, revision, ...members));
   }
   if (writes.length) {
-    writes.push(db.prepare("UPDATE study_workspaces SET revision = revision + 1 WHERE owner = ? AND revision = ?")
-      .bind(owner, revision));
+    writes.push(db.prepare("UPDATE study_workspaces SET revision = revision + 1 WHERE owner = ? AND revision = ?" + relationship)
+      .bind(owner, revision, ...members));
     const results = await db.batch(writes);
     ensure(results.at(-1).meta.changes === 1, "Outra operação atualizou seu espaço. Reabra e tente novamente.", 409);
   }

@@ -45,3 +45,21 @@ Conflicting writes return HTTP 409 so the client can reopen the affected item.
 
 Desktop exchange and mirroring are separate from the online workspace.
 Local Backlog.md files are available through the desktop installation.
+
+## Tutoria
+
+Em **Tutoria**, o aluno pode pedir acompanhamento a outra conta autorizada. O
+tutor gera um link individual, válido por sete dias, e o envia ao pupilo. O
+vínculo começa quando o destinatário aceita o convite com a própria conta.
+Qualquer participante pode encerrar o vínculo.
+
+O tutor acompanha o quadro do pupilo, com páginas vistas, links concluídos,
+tentativas, revisões e sessões. Pode propor novas fichas e edições. O pupilo
+aprova ou recusa cada proposta. A aprovação de uma edição exige que a ficha
+ainda esteja na versão usada na proposta e preserva sua coluna no quadro.
+
+O MCP oferece `listar_pupilos` e `progresso_pupilo` com o escopo
+`tutoring:read`, e `propor_conteudo_pupilo` com `tutoring:write`. Autorize
+esses escopos no cliente MCP para usar as novas ferramentas. A consulta retorna
+o ID do vínculo e, para cada ficha, seu ID e versão. Use esses valores para
+propor uma edição e gere um UUID único para cada proposta.

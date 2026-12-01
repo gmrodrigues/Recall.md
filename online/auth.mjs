@@ -1,27 +1,33 @@
+import { isTutoringRoute, tutoringRoutes } from "./tutoring.mjs";
 import { isInterfaceRoute, recallInterface } from "./interface.mjs";
 
 const WEEK = 7 * 24 * 60 * 60;
 const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
 const master = env => env.MASTER_LOGIN?.trim().toLowerCase();
-const emailPattern = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+export const emailPattern = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 export const escape = value => value.replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[c]);
-const base64url = bytes => btoa(String.fromCharCode(...bytes))
+export const base64url = bytes => btoa(String.fromCharCode(...bytes))
   .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-const digest = async token => base64url(new Uint8Array(
+export const digest = async token => base64url(new Uint8Array(
   await crypto.subtle.digest("SHA-256", encoder.encode(token)),
 ));
 
-export function page(title, body, status = 200) {
+export function page(title, body, status = 200, { wide = false } = {}) {
   return new Response(`<!doctype html><html lang="pt-BR"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · Recall Online</title><style>
 body{font:1rem system-ui;background:#f5f7fb;color:#16243d;margin:0;padding:2rem 1rem}
-main{max-width:36rem;margin:4vh auto;background:white;padding:2rem;border-radius:.75rem}
+main{max-width:${wide ? "80rem" : "36rem"};margin:4vh auto;background:white;padding:2rem;border-radius:.75rem}
 input,button{font:inherit;padding:.55rem;margin:.5rem 0}input{max-width:95%}
 li{overflow-wrap:anywhere;margin-bottom:1rem}a{color:#214a98}
+textarea{font:inherit;width:min(100%,50rem);box-sizing:border-box}
+.tutoring-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.75rem}
+.tutoring-board section{padding:.75rem;border-radius:.5rem;background:#f5f7fb}
+.tutoring-board h2{font-size:1.05rem;margin-top:0}
+.tutoring-board ul{padding-left:1.2rem}
 </style><main><h1>${title}</h1>${body}</main></html>`, {
     status,
     headers: {
@@ -81,11 +87,11 @@ export async function approvedAccount(email, env) {
   return Boolean(await env.DB.prepare("SELECT 1 FROM accounts WHERE email = ? AND approved_at IS NOT NULL").bind(email).first());
 }
 
-async function sendLink(email, env, oauthTicket = null) {
+async function sendLink(email, env, oauthTicket = null, tutorTicket = null) {
   const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const hash = await digest(token);
-  await env.DB.prepare("INSERT INTO login_links (digest, email, expires_at, oauth_ticket) VALUES (?, ?, ?, ?)")
-    .bind(hash, email, now() + 900, oauthTicket).run();
+  await env.DB.prepare("INSERT INTO login_links (digest, email, expires_at, oauth_ticket, tutor_ticket) VALUES (?, ?, ?, ?, ?)")
+    .bind(hash, email, now() + 900, oauthTicket, tutorTicket).run();
   try {
     await send(env, email, "Seu link para o Recall Online",
       `Abra o link e confirme a entrada. Ele expira em 15 minutos e pode ser usado uma vez.\n\n${env.PUBLIC_ORIGIN}/login/confirm?token=${token}`);
@@ -99,6 +105,7 @@ async function requestLink(request, env) {
   const form = await request.formData();
   const email = String(form.get("email") ?? "").trim().toLowerCase();
   const oauthTicket = String(form.get("oauth") ?? "");
+  const tutorTicket = String(form.get("tutor") ?? "");
   if (email.length > 254 || !emailPattern.test(email)) {
     return page("E-mail inválido", '<p><a href="/login">Voltar ao login</a></p>', 400);
   }
@@ -109,7 +116,8 @@ async function requestLink(request, env) {
     .bind(time, email, time - 60, master(env)).first();
   if (reserved) {
     try {
-      await sendLink(email, env, /^[a-f0-9-]{36}$/.test(oauthTicket) ? oauthTicket : null);
+      await sendLink(email, env, /^[a-f0-9-]{36}$/.test(oauthTicket) ? oauthTicket : null,
+        /^[\w-]{43}$/.test(tutorTicket) ? tutorTicket : null);
     } catch (error) {
       await env.DB.prepare("UPDATE accounts SET last_link_at = 0 WHERE email = ? AND last_link_at = ?")
         .bind(email, time).run();
@@ -124,7 +132,7 @@ async function confirm(request, env) {
   if (!/^[\w-]{43}$/.test(token)) return page("Link inválido", '<a href="/login">Pedir outro link</a>', 400);
   const result = await env.DB.prepare(`DELETE FROM login_links WHERE digest = ? AND expires_at > ?
     AND (email = ? OR EXISTS (SELECT 1 FROM accounts
-      WHERE accounts.email = login_links.email AND approved_at IS NOT NULL)) RETURNING email, oauth_ticket`)
+      WHERE accounts.email = login_links.email AND approved_at IS NOT NULL)) RETURNING email, oauth_ticket, tutor_ticket`)
     .bind(await digest(token), now(), master(env)).first();
   if (!result) return page("Link usado ou expirado", '<a href="/login">Pedir outro link</a>', 400);
   const header = base64url(encoder.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
@@ -133,7 +141,8 @@ async function confirm(request, env) {
   })));
   const unsigned = `${header}.${payload}`;
   const jwt = `${unsigned}.${await sign(unsigned, env)}`;
-  const next = result.oauth_ticket ? "/oauth/resume?ticket=" + encodeURIComponent(result.oauth_ticket) : "/";
+  const next = result.oauth_ticket ? "/oauth/resume?ticket=" + encodeURIComponent(result.oauth_ticket)
+    : result.tutor_ticket ? "/tutoria/convite/" + encodeURIComponent(result.tutor_ticket) : "/";
   return redirect(next, `__Host-recall=${jwt}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${WEEK}`);
 }
 
@@ -165,7 +174,7 @@ async function approvals(request, env, viewer) {
 export async function authRoutes(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (!isInterfaceRoute(path) && !["/login", "/login/confirm", "/logout", "/admin/approvals"].includes(path)) return null;
+  if (!isTutoringRoute(path) && !isInterfaceRoute(path) && !["/login", "/login/confirm", "/logout", "/admin/approvals"].includes(path)) return null;
   if (!master(env) || !env.PUBLIC_ORIGIN || (env.LOGIN_JWT_SECRET?.length ?? 0) < 32) {
     return page("Login indisponível", "<p>Tente novamente mais tarde.</p>", 503);
   }
@@ -180,6 +189,7 @@ export async function authRoutes(request, env) {
   if (path === "/admin/approvals" && ["GET", "POST"].includes(request.method)) {
     return approvals(request, env, await session(request, env));
   }
+  if (isTutoringRoute(path)) return tutoringRoutes(request, env, await session(request, env));
   if (isInterfaceRoute(path)) {
     const viewer = await session(request, env);
     return recallInterface(request, env, viewer, viewer === master(env));
@@ -193,9 +203,11 @@ export async function authRoutes(request, env) {
   }
   if (path === "/login") {
     const oauthTicket = url.searchParams.get("oauth") ?? "";
+    const tutorTicket = url.searchParams.get("tutor") ?? "";
     return page("Entrar no Recall Online", `<form method="post"><label for="email">E-mail</label><br>
 <input id="email" type="email" name="email" autocomplete="email" required maxlength="254">
 ${/^[a-f0-9-]{36}$/.test(oauthTicket) ? `<input type="hidden" name="oauth" value="${oauthTicket}">` : ""}
+${/^[\w-]{43}$/.test(tutorTicket) ? `<input type="hidden" name="tutor" value="${tutorTicket}">` : ""}
 <button>Solicitar link</button></form>`);
   }
   return null;

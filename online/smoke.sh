@@ -89,14 +89,22 @@ const granular = {
     questions: [{ type: "text", prompt: "Questão", answer: "Referência" }] },
   atualizar_plano: { ...task, request_id: "update-smoke", description: "Formação revisada" },
 };
-assert.equal(publicList.result.tools.length, 10);
+const tutorId = "8ea54ae4-6415-4dde-b2ef-166746148dc0";
+const tutorTools = {
+  listar_pupilos: {},
+  progresso_pupilo: { vinculo_id: tutorId },
+  propor_conteudo_pupilo: { vinculo_id: tutorId, proposta_id: tutorId, conteudo: { title: "Tutor" } },
+};
+assert.equal(publicList.result.tools.length, 13);
 for (const tool of publicList.result.tools) {
-  const isWrite = tool.name === "importar_material" || Object.hasOwn(granular, tool.name);
-  assert.deepEqual(tool._meta.securitySchemes, [{ type: "oauth2", scopes: [isWrite ? "study:write" : "study:read"] }]);
-  const args = granular[tool.name] ?? (isWrite ? { request_id: "public-denied", plan: "Plano anônimo" } : {});
+  const isWrite = ["importar_material", "propor_conteudo_pupilo"].includes(tool.name) || Object.hasOwn(granular, tool.name);
+  const expectedScope = Object.hasOwn(tutorTools, tool.name)
+    ? (isWrite ? "tutoring:write" : "tutoring:read") : (isWrite ? "study:write" : "study:read");
+  assert.deepEqual(tool._meta.securitySchemes, [{ type: "oauth2", scopes: [expectedScope] }]);
+  const args = granular[tool.name] ?? tutorTools[tool.name] ?? (isWrite ? { request_id: "public-denied", plan: "Plano anônimo" } : {});
   const { result } = await (await anonymousRpc("tools/call", { name: tool.name, arguments: args })).json();
   assert.equal(result.isError, true);
-  assert.match(result._meta["mcp/www_authenticate"][0], isWrite ? /study:write/ : /study:read/);
+  assert.match(result._meta["mcp/www_authenticate"][0], new RegExp(expectedScope));
   assert.equal(result.structuredContent, undefined);
 }
 const oauth = await (await fetch(origin + "/.well-known/oauth-authorization-server")).json();
@@ -112,7 +120,7 @@ const chatgptTools = await fetch(resource, {
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
 });
 assert.equal(chatgptTools.headers.get("Access-Control-Allow-Origin"), "https://chatgpt.com");
-assert.equal((await chatgptTools.json()).result.tools.length, 10);
+assert.equal((await chatgptTools.json()).result.tools.length, 13);
 const redirectUri = "http://127.0.0.1:18181/callback";
 const registration = await fetch(oauth.registration_endpoint, {
   method: "POST", headers: { "Content-Type": "application/json" },
@@ -169,7 +177,7 @@ const rpc = (method, params, token = access_token) => fetch(resource, {
 const initialize = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
 assert.equal(initialize.status, 200, await initialize.clone().text());
 const listed = await (await rpc("tools/list")).json();
-assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo", "importar_material", ...Object.keys(granular)]);
+assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo", ...Object.keys(tutorTools), "importar_material", ...Object.keys(granular)]);
 assert.deepEqual(listed.result.tools[0]._meta.securitySchemes[0].scopes, ["study:read"]);
 for (const name of ["listar_planos", "cartoes_vencidos", "progresso_estudo"]) {
   const call = await (await rpc("tools/call", { name, arguments: {} })).json();
@@ -228,11 +236,77 @@ assert.equal(granularUnit.cards.length, 1);
 assert.equal(granularUnit.questions.length, 1);
 assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").estimated_hours, 180);
 assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").description, "Formação revisada");
+const owner = "owner@example.test";
+const learner = "learner@example.test";
+const tutorRequest = (path, email, fields) => fetch(origin + path, {
+  method: fields ? "POST" : "GET", redirect: "manual",
+  headers: { Cookie: cookie(email), ...(fields ? { Origin: origin } : {}) },
+  body: fields ? new URLSearchParams(fields) : undefined,
+});
+const tutoringUrl = new URL(authUrl);
+tutoringUrl.searchParams.set("scope", "tutoring:read tutoring:write");
+const tutoringGrant = await getGrant(tutoringUrl);
+assert.match(tutoringGrant.consent, /progresso dos seus pupilos/);
+assert.match(tutoringGrant.consent, /propostas de conteúdo aos seus pupilos/);
+const tutorCall = async (name, args, token = tutoringGrant.access_token) =>
+  (await (await rpc("tools/call", { name, arguments: args }, token)).json()).result;
+assert.equal((await tutorCall("listar_pupilos", {}, access_token)).isError, true);
+await tutorRequest("/login", learner, { email: learner });
+await tutorRequest("/admin/approvals", owner, { email: learner });
+assert.equal((await tutorRequest("/tutoria/pedir", learner, { email: owner })).status, 303);
+assert.match(await (await tutorRequest("/tutoria", owner)).text(), /Pedidos recebidos[\s\S]*learner@example.test/);
+const invite = await tutorRequest("/tutoria/convidar", owner, { email: learner });
+assert.equal(invite.status, 200, await invite.clone().text());
+const invitePath = new URL((await invite.text()).match(/aria-label="Link do convite"[^>]+value="([^"]+)"/)[1]).pathname;
+assert.equal((await tutorCall("listar_pupilos", {})).structuredContent.items.length, 0);
+assert.equal((await tutorRequest(invitePath, owner, {})).status, 404);
+assert.equal((await tutorRequest(invitePath, learner)).status, 200);
+assert.equal((await tutorRequest(invitePath, learner, {})).status, 303);
+assert.equal((await tutorRequest(invitePath, learner, {})).status, 404);
+const [{ vinculo_id }] = (await tutorCall("listar_pupilos", {})).structuredContent.items;
+const pupilPath = "/tutoria/pupilo/" + vinculo_id;
+assert.equal((await tutorRequest(pupilPath, learner)).status, 404);
+assert.match(await (await tutorRequest(pupilPath, owner)).text(), /Ficha de teste/);
+assert.match(await (await tutorRequest("/", learner)).text(), /href="\/tutoria"/);
+const [ficha] = (await tutorCall("progresso_pupilo", { vinculo_id })).structuredContent.fichas;
+assert.equal(ficha.titulo, "Ficha de teste");
+const proposal = { vinculo_id, proposta_id: tutorId, conteudo: { title: "Ficha proposta pelo tutor" } };
+assert.equal((await tutorCall("propor_conteudo_pupilo", proposal, writeGrant.access_token)).isError, true);
+assert.equal((await tutorCall("propor_conteudo_pupilo", proposal)).structuredContent.estado, "pending");
+assert.equal((await tutorCall("propor_conteudo_pupilo", proposal)).structuredContent.estado, "pending");
+const proposalPath = "/tutoria/proposta/" + tutorId;
+assert.equal((await tutorRequest(proposalPath, owner, { decision: "approve" })).status, 404);
+const pupilState = async () => (await (await tutorRequest("/api/state", learner)).json()).units;
+assert.equal((await pupilState()).length, 1);
+assert.match(await (await tutorRequest(proposalPath, learner)).text(), /Ficha proposta pelo tutor/);
+assert.equal((await tutorRequest(proposalPath, learner, { decision: "approve" })).status, 303);
+assert.equal((await pupilState()).length, 2);
+const draft = { ...proposal, proposta_id: "8ea54ae4-6415-4dde-b2ef-166746148dc1", ficha_id: ficha.id, versao: ficha.versao };
+assert.equal((await tutorCall("propor_conteudo_pupilo", {
+  ...draft, conteudo: { status: "Concluído" },
+})).isError, true);
+assert.equal((await tutorCall("propor_conteudo_pupilo", {
+  ...draft, conteudo: { description: "Edição do tutor" },
+})).structuredContent.estado, "pending");
+assert.equal((await tutorRequest("/tutoria/proposta/" + draft.proposta_id, learner, { decision: "approve" })).status, 303);
+const revisedPupilUnit = (await pupilState()).find(unit => unit.id === ficha.id);
+assert.equal(revisedPupilUnit.description, "Edição do tutor");
+assert.equal(revisedPupilUnit.status, ficha.status);
+assert.equal((await tutorCall("propor_conteudo_pupilo", {
+  ...draft, proposta_id: crypto.randomUUID(), conteudo: { description: "Versão antiga" },
+})).isError, true);
+const rejectedProposal = { ...proposal, proposta_id: crypto.randomUUID(), conteudo: { title: "Ficha a recusar" } };
+assert.equal((await tutorCall("propor_conteudo_pupilo", rejectedProposal)).structuredContent.estado, "pending");
+assert.equal((await tutorRequest("/tutoria/proposta/" + rejectedProposal.proposta_id, learner, { decision: "reject" })).status, 303);
+assert.equal((await pupilState()).length, 2);
+assert.equal((await tutorRequest("/tutoria/vinculo/" + vinculo_id + "/encerrar", learner, {})).status, 303);
+assert.equal((await tutorCall("progresso_pupilo", { vinculo_id })).isError, true);
+assert.equal((await tutorCall("propor_conteudo_pupilo", proposal)).isError, true);
 assert.equal((await rpc("tools/list", undefined, "invalid")).status, 401);
 const revoked = await fetch(oauth.revocation_endpoint, {
   method: "POST", body: new URLSearchParams({ client_id, token: refresh_token, token_type_hint: "refresh_token" }),
 });
 assert.equal(revoked.status, 200, await revoked.clone().text());
 assert.equal((await rpc("tools/list")).status, 401);
-console.log("OAuth PKCE, read/write scopes, atomic import, idempotency, isolation and revocation passed.");
+console.log("OAuth PKCE, import, tutoring approval, role isolation and revocation passed.");
 JS
