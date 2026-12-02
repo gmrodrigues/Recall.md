@@ -66,12 +66,13 @@ gh secret set CLOUDFLARE_API_TOKEN --repo gmrodrigues/Recall.md --env app.recall
 
 Guarde o token apenas como secret do ambiente. Para validar a configuração,
 reexecute o job desse domínio no GitHub Actions e confira a etapa de deploy e
-a revisão publicada em `/health`.
+a etapa de verificação direta da revisão e do D1.
 
 ## 3. Publicar e configurar login
 
 O workflow executa os testes, gera a configuração do domínio, aplica as
-migrações, publica o Worker e confere o commit e o D1 em `/health`. Para fazer
+migrações, publica o Worker e consulta a Cloudflare para conferir a versão ativa,
+o vínculo do Worker com o D1 e uma consulta real nesse banco. Para fazer
 o primeiro deploy com a sessão local do Wrangler, execute a partir da raiz do
 repositório, em um terminal com `RECALL_D1_DATABASE_ID` e `MASTER_LOGIN`
 configurados para o destino:
@@ -83,6 +84,7 @@ node online/stage-assets.mjs
 GITHUB_SHA="$(git rev-parse HEAD)" node online/configure-deploy.mjs app.exemplo.com
 npx --no-install wrangler d1 migrations apply DB --remote --config online/wrangler.deploy.json
 npx --no-install wrangler deploy --config online/wrangler.deploy.json
+node online/verify-deploy.mjs
 openssl rand -hex 32 | npx --no-install wrangler secret put LOGIN_JWT_SECRET --config online/wrangler.deploy.json
 rm online/wrangler.deploy.json
 ```
@@ -93,7 +95,8 @@ própria. O arquivo gerado pelo script fica fora do Git.
 
 ## 4. Verificar
 
-- `https://app.exemplo.com/health` deve mostrar o SHA publicado e `"d1":"ok"`.
+- A etapa **Verify deployed revision and D1 directly** deve mostrar o commit ativo
+  no Worker e confirmar a consulta ao D1.
 - Abra `/login`, solicite o link para uma conta autorizada e confirme a entrada.
 - Verifique que o remetente consegue alcançar as contas que usarão o ambiente.
 - Se houver integração MCP, configure o cliente com `https://app.exemplo.com/mcp`

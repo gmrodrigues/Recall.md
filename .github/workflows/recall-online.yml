@@ -42,16 +42,15 @@ jobs:
           node online/configure-deploy.mjs "$RECALL_DOMAIN"
           npx --no-install wrangler d1 migrations apply DB --remote --config online/wrangler.deploy.json
           npx --no-install wrangler deploy --config online/wrangler.deploy.json | sed '/env.MASTER_LOGIN/d'
-      - name: Verify deployed revision and D1
+      - name: Verify deployed revision and D1 directly
         env:
-          RECALL_DOMAIN: ${{ matrix.domain }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for attempt in {1..12}; do
-            if curl --fail --silent --show-error --max-time 10 \
-              "https://$RECALL_DOMAIN/health" -o "$RUNNER_TEMP/recall-health.json" &&
-              jq -e --arg sha "$GITHUB_SHA" '.sha == $sha and .d1 == "ok"' "$RUNNER_TEMP/recall-health.json"; then
+          for attempt in {1..6}; do
+            if node online/verify-deploy.mjs; then
               exit 0
             fi
-            sleep 5
+            if (( attempt < 6 )); then sleep 5; fi
           done
           exit 1
