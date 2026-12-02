@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { approvedAccount, escape, page, redirect, session } from "./auth.mjs";
-import { granularWriteTools, importSchema, importStudyMaterial, metadata } from "./mcp-import.mjs";
+import { granularWriteTools, importSchema, importStudyMaterial, listPlanChapters, metadata } from "./mcp-import.mjs";
 import { RecallError } from "../src/core.js";
 import { oauthStorage } from "./oauth-storage.mjs";
 import { proposeTutoringContent, tutoringContent, tutoringProgress, tutoringPupils } from "./tutoring.mjs";
@@ -154,6 +154,11 @@ function registerTools(server, env, email, scopes) {
       sessoes: store.studySessions().length,
     });
   }));
+  server.registerTool("listar_capitulos", {
+    ...toolsMeta, title: "Listar capítulos e fichas de um plano",
+    description: "Mostra os capítulos temáticos na ordem de estudo, suas fichas e as fichas avulsas do plano.",
+    inputSchema: { plan: z.string().trim().min(1).max(120) },
+  }, ({ plan }) => read(store => result(listPlanChapters(store, plan))));
   const relationship = { vinculo_id: z.uuid().describe("ID do vínculo ativo retornado por listar_pupilos.") };
   const tutorTools = [
     ["listar_pupilos", "Listar pupilos", "Lista somente os pupilos com tutoria ativa nesta conta.",
@@ -191,7 +196,7 @@ function registerTools(server, env, email, scopes) {
   }
   const writeTools = [[
     "importar_material", "Importar material de estudo em lote",
-    "Cria um plano de estudo e suas fichas com questões e cartões, ou acrescenta material a fichas existentes. Use quando o usuário pedir para cadastrar material. Reenvie a mesma request_id para repetir um lote sem duplicar.",
+    "Organiza cursos como plano → capítulos temáticos → fichas de estudo → questões e cartões de memorização. Use chapters para agrupar fichas por assunto; modules no nível do plano cria fichas avulsas. Também acrescenta material a fichas existentes. Use quando o usuário pedir para cadastrar material. Reenvie a mesma request_id para repetir um lote sem duplicar.",
     importSchema, importStudyMaterial,
   ], ...granularWriteTools];
   for (const [name, title, description, inputSchema, write] of writeTools) {

@@ -89,6 +89,7 @@ const granular = {
     cards: [{ front: "Pergunta", back: "Resposta" }] },
   criar_questoes_em_lote: { ...task, request_id: "question-smoke", unit_id: "RCL-2",
     questions: [{ type: "text", prompt: "Questão", answer: "Referência", source: "[Fonte oficial](https://example.com/quiz)" }] },
+  organizar_capitulo: { ...task, request_id: "chapter-smoke", title: "Arquitetura", unit_ids: ["RCL-2"] },
   atualizar_plano: { ...task, request_id: "update-smoke", description: "Formação revisada" },
 };
 const tutorId = "8ea54ae4-6415-4dde-b2ef-166746148dc0";
@@ -97,13 +98,13 @@ const tutorTools = {
   progresso_pupilo: { vinculo_id: tutorId },
   propor_conteudo_pupilo: { vinculo_id: tutorId, proposta_id: tutorId, conteudo: { title: "Tutor" } },
 };
-assert.equal(publicList.result.tools.length, 13);
+assert.equal(publicList.result.tools.length, 15);
 for (const tool of publicList.result.tools) {
   const isWrite = ["importar_material", "propor_conteudo_pupilo"].includes(tool.name) || Object.hasOwn(granular, tool.name);
   const expectedScope = Object.hasOwn(tutorTools, tool.name)
     ? (isWrite ? "tutoring:write" : "tutoring:read") : (isWrite ? "study:write" : "study:read");
   assert.deepEqual(tool._meta.securitySchemes, [{ type: "oauth2", scopes: [expectedScope] }]);
-  const args = granular[tool.name] ?? tutorTools[tool.name] ?? (isWrite ? { request_id: "public-denied", plan: "Plano anônimo" } : {});
+  const args = granular[tool.name] ?? tutorTools[tool.name] ?? (tool.name === "listar_capitulos" ? { plan: task.plan } : undefined) ?? (isWrite ? { request_id: "public-denied", plan: "Plano anônimo" } : {});
   const { result } = await (await anonymousRpc("tools/call", { name: tool.name, arguments: args })).json();
   assert.equal(result.isError, true);
   assert.match(result._meta["mcp/www_authenticate"][0], new RegExp(expectedScope));
@@ -122,7 +123,7 @@ const chatgptTools = await fetch(resource, {
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
 });
 assert.equal(chatgptTools.headers.get("Access-Control-Allow-Origin"), "https://chatgpt.com");
-assert.equal((await chatgptTools.json()).result.tools.length, 13);
+assert.equal((await chatgptTools.json()).result.tools.length, 15);
 const redirectUri = "http://127.0.0.1:18181/callback";
 const registration = await fetch(oauth.registration_endpoint, {
   method: "POST", headers: { "Content-Type": "application/json" },
@@ -179,7 +180,7 @@ const rpc = (method, params, token = access_token) => fetch(resource, {
 const initialize = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
 assert.equal(initialize.status, 200, await initialize.clone().text());
 const listed = await (await rpc("tools/list")).json();
-assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo", ...Object.keys(tutorTools), "importar_material", ...Object.keys(granular)]);
+assert.deepEqual(listed.result.tools.map(tool => tool.name), ["listar_planos", "cartoes_vencidos", "progresso_estudo", "listar_capitulos", ...Object.keys(tutorTools), "importar_material", ...Object.keys(granular)]);
 assert.deepEqual(listed.result.tools[0]._meta.securitySchemes[0].scopes, ["study:read"]);
 for (const name of ["listar_planos", "cartoes_vencidos", "progresso_estudo"]) {
   const call = await (await rpc("tools/call", { name, arguments: {} })).json();
@@ -238,6 +239,31 @@ assert.equal(granularUnit.cards.length, 1);
 assert.equal(granularUnit.questions.length, 1);
 assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").estimated_hours, 180);
 assert.equal(granularState.decks.find(deck => deck.name === "Plano granular").description, "Formação revisada");
+const callChapterTool = async (name, args, token = writeGrant.access_token) => (await (await rpc("tools/call",
+  { name, arguments: args }, token)).json()).result;
+const grouped = await callChapterTool("listar_capitulos", { plan: task.plan }, access_token);
+assert.equal(grouped.structuredContent.chapters[0].title, "Arquitetura");
+assert.deepEqual(grouped.structuredContent.chapters[0].units.map(unit => unit.id), [granularUnit.id]);
+assert.deepEqual(grouped.structuredContent.ungrouped, []);
+const chapterBatch = { request_id: "course-chapter-batch", plan: "Curso por temas", chapters: [
+  { title: "Fundamentos", modules: [{ title: "Nós" }, { title: "Cenas" }] },
+  { title: "Renderização", modules: [{ title: "Materiais" }] },
+] };
+const chapterImport = await callChapterTool("importar_material", chapterBatch);
+assert.deepEqual(chapterImport.structuredContent.chapters.map(chapter => chapter.title), ["Fundamentos", "Renderização"]);
+assert.equal((await callChapterTool("importar_material", chapterBatch)).structuredContent.replay, true);
+const chaptersRead = await callChapterTool("listar_capitulos", { plan: chapterBatch.plan }, access_token);
+assert.deepEqual(chaptersRead.structuredContent.chapters.map(chapter => chapter.units.map(unit => unit.title)),
+  [["Nós", "Cenas"], ["Materiais"]]);
+assert.equal((await callChapterTool("organizar_capitulo", {
+  ...task, request_id: "foreign-chapter", title: "Outro grupo", unit_ids: chapterImport.structuredContent.chapters[0].unit_ids,
+})).isError, true);
+const chapterId = chaptersRead.structuredContent.chapters[0].id;
+const extended = await callChapterTool("importar_material", {
+  request_id: "extend-chapter", plan: chapterBatch.plan, chapters: [{ title: "Fundamentos", chapter_id: chapterId,
+    modules: [{ title: "Sinais" }] }],
+});
+assert.equal(extended.structuredContent.chapters[0].unit_ids.length, 3);
 const trackedHref = "https://example.com/guia_(edicao)";
 const trackedEndpoint = local + "/api/units/" + granularUnit.id + "/material-links";
 const tracked = await fetch(trackedEndpoint, {

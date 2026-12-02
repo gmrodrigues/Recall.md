@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { ensure } from "../src/core.js";
+import { ensure, milestoneContains } from "../src/core.js";
 
 const body = z.string().trim().min(1).max(20000);
 const reference = z.string().trim().min(1).max(4000).optional();
@@ -40,7 +40,7 @@ export const moduleFields = {
   description: z.string().max(100000).optional(),
   sources: z.array(z.string().max(4000)).max(30).optional(),
   material: z.array(page).max(100).optional(),
-  milestoneId: z.string().max(120).optional(),
+  milestoneId: z.string().max(120).optional().describe("ID de um capítulo existente que agrupa esta ficha por tema dentro do plano."),
   ...content,
 };
 const planFields = {
@@ -53,10 +53,22 @@ const planMetadata = {
 };
 const unitId = z.string().trim().min(1).max(120);
 
+const chapterName = z.string().trim().min(1).max(1000);
+const chapterFields = {
+  title: chapterName.describe("Nome do tema que reúne as fichas do capítulo."),
+  chapter_id: unitId.optional().describe("ID de um capítulo existente para receber fichas adicionais."),
+  unit_ids: z.array(unitId).max(100).optional().describe("Fichas existentes do mesmo plano, em ordem de estudo."),
+};
+const chapterModule = z.object(moduleFields).omit({ milestoneId: true });
+
 export const importSchema = {
   ...planFields,
+  chapters: z.array(z.object({
+    ...chapterFields,
+    modules: z.array(chapterModule).max(24).optional().describe("Fichas novas deste capítulo, em ordem de estudo."),
+  })).max(24).optional().describe("Agrupe as fichas de um curso por tema. Cada capítulo contém várias fichas de estudo."),
   modules: z.array(z.object(moduleFields)).max(24).optional()
-    .describe("Módulos novos. Cada módulo vira uma ficha de conteúdo."),
+    .describe("Fichas novas avulsas ou com um milestoneId existente. Para um curso temático, use chapters."),
   additions: z.array(z.object({ unit_id: unitId, ...content })).max(24).optional()
     .describe("Questões e cartões a acrescentar a fichas existentes do plano."),
 };
@@ -89,6 +101,46 @@ export function metadata({ description, estimated_hours }) {
     ...(estimated_hours === undefined ? {} : { estimated_hours }) };
 }
 
+export function listPlanChapters(store, plan) {
+  const units = store.list().filter(unit => unit.deck === plan);
+  const chapters = store.schedule().milestones.map(chapter => {
+    const members = units.filter(unit => milestoneContains(chapter, unit));
+    const membersById = new Map(members.map(unit => [unit.id, unit]));
+    const ordered = [...new Set([...(chapter.units || []), ...membersById.keys()])];
+    return { id: chapter.id, title: chapter.name, units: ordered.flatMap(id => {
+      const unit = membersById.get(id);
+      return unit ? [{ id, title: unit.title }] : [];
+    }) };
+  }).filter(chapter => chapter.units.length);
+  const grouped = new Set(chapters.flatMap(chapter => chapter.units.map(unit => unit.id)));
+  return { plan, chapters, ungrouped: units.filter(unit => !grouped.has(unit.id)).map(({ id, title }) => ({ id, title })) };
+}
+
+function groupChapter(store, plan, chapter, added = []) {
+  const { data, revision } = store.scheduleSnapshot();
+  const { title, chapter_id: id } = chapter;
+  const chosen = id ? data.milestones.find(item => item.id === id) : undefined;
+  ensure(!id || chosen, "Capítulo não encontrado.", 404);
+  const visible = store.list();
+  const members = chosen ? visible.filter(unit => milestoneContains(chosen, unit)) : [];
+  ensure(!chosen || (members.some(unit => unit.deck === plan) && members.every(unit => unit.deck === plan)),
+    "O capítulo deve pertencer a este plano.", 409);
+  ensure(!chosen || chosen.name === title, "Use o nome atual do capítulo indicado.", 409);
+  const incoming = [...(chapter.unit_ids || []), ...added];
+  ensure(incoming.length > 0, "Informe ao menos uma ficha para agrupar.");
+  for (const unitId of incoming) {
+    const unit = store.get(unitId);
+    ensure(unit.deck === plan, "Todas as fichas devem pertencer ao mesmo plano.", 409);
+    ensure(!data.milestones.some(item => item.id !== id && milestoneContains(item, unit)),
+      "Há fichas que já pertencem a outro capítulo.", 409);
+  }
+  const units = [...new Set([...(chosen?.units || []).filter(id => members.some(unit => unit.id === id)),
+    ...members.map(unit => unit.id), ...incoming])];
+  const updated = store.saveMilestone(revision, { name: title, units }, id);
+  const result = id ? updated.milestones.find(item => item.id === id) : updated.milestones.at(-1);
+  return { id: result.id, title: result.name, unit_ids: units };
+}
+
 export const granularWriteTools = [
   ["criar_plano", "Criar plano de estudo",
     "Cria um plano pelo nome. Aceita descrição e carga horária. Se o nome já existe, devolve o plano existente.",
@@ -111,6 +163,10 @@ export const granularWriteTools = [
     { ...planFields, unit_id: unitId, questions: z.array(question).min(1).max(100) },
     (store, { request_id, plan, unit_id, questions }) =>
       importStudyMaterial(store, { request_id, plan, additions: [{ unit_id, questions }] })],
+  ["organizar_capitulo", "Agrupar fichas de estudo em um capítulo",
+    "Cria um capítulo temático com fichas existentes ou acrescenta fichas a um capítulo do mesmo plano. Consulte listar_capitulos para encontrar os IDs.",
+    { ...planFields, ...chapterFields, unit_ids: z.array(unitId).min(1).max(100) },
+    (store, input) => once(store, input, () => ({ plan: input.plan, chapter: groupChapter(store, input.plan, input) }), "group-chapter")],
   ["atualizar_plano", "Atualizar dados do plano",
     "Atualiza a descrição ou a carga horária de um plano ativo identificado pelo nome atual.",
     { ...planFields, ...planMetadata }, (store, input) => savePlanMetadata(store, input, false)],
@@ -142,11 +198,20 @@ function importBatch(store, input) {
   const units = [];
   let questions = 0;
   let cards = 0;
-  for (const module of input.modules ?? []) {
+  const chapters = [];
+  function saveModule(module) {
     const unit = store.save({ ...module, deck: input.plan });
     questions += unit.questions.length;
     cards += unit.cards.length;
     units.push({ id: unit.id, title: unit.title, operation: "created" });
+    return unit.id;
+  }
+  for (const module of input.modules ?? []) saveModule(module);
+  for (const chapter of input.chapters ?? []) {
+    const added = (chapter.modules || []).map(module => saveModule({
+      ...module, ...(chapter.chapter_id ? { milestoneId: chapter.chapter_id } : {}),
+    }));
+    chapters.push(groupChapter(store, input.plan, chapter, added));
   }
   for (const addition of input.additions ?? []) {
     const unit = store.get(addition.unit_id);
@@ -163,5 +228,5 @@ function importBatch(store, input) {
     units.push({ id: unit.id, title: unit.title, operation: "updated" });
   }
 
-  return { plan: input.plan, planCreated: !deck, units, questions, cards };
+  return { plan: input.plan, planCreated: !deck, units, questions, cards, ...(chapters.length ? { chapters } : {}) };
 }

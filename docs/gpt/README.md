@@ -119,3 +119,15 @@ estável e distinto para cada operação. Guarde os IDs devolvidos pelas fichas.
 URLs HTTP e HTTPS em texto, descrição, fontes e anexos aparecem como links de
 leitura. Para controlar o rótulo e o tipo do recurso na importação, use
 `material[].sections[].links` com `url`, `label` e, quando necessário, `type`.
+
+### Organizar cursos por tema
+
+Um plano reúne capítulos. Cada capítulo agrupa fichas de estudo em uma ordem
+explícita. As fichas contêm material, questões e cartões de memorização.
+Use `importar_material` com `chapters: [{ "title": "Tema", "modules": [...] }]`.
+Cada entrada em `modules` é uma ficha dentro do capítulo.
+
+Para um plano já criado, use `listar_capitulos` para ver capítulos e fichas
+avulsas. Use `organizar_capitulo` com `plan`, `title`, `unit_ids` em ordem de
+estudo e `request_id`. Para acrescentar fichas a um capítulo existente, informe
+também seu `chapter_id`.
