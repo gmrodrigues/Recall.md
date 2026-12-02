@@ -29,9 +29,44 @@ Se configurar uma política de branches, permita a branch `recall-online`.
 | Variável | `MASTER_LOGIN` | E-mail da conta administradora |
 | Secret | `CLOUDFLARE_API_TOKEN` | Token de deploy com acesso à conta e à zona |
 
-O token do GitHub Actions precisa conseguir implantar Workers na conta, aplicar
-migrações no D1 e gerenciar a rota do Worker na zona de destino. Restrinja o
-token à conta e à zona que o ambiente usa. Guarde o token somente como secret.
+### Criar o token na Cloudflare
+
+1. Abra **My Profile → API Tokens → Create Token** e selecione **Custom
+   Token**. Use um nome identificável, como `recall-deploy-app.recall-md.com`.
+2. Conceda as permissões abaixo. Selecione a conta que hospeda o Worker
+   e o D1 e restrinja as permissões de zona à zona do domínio.
+3. Revise as permissões, crie o token e copie o valor mostrado pela
+   Cloudflare para cadastrá-lo no GitHub.
+
+| Escopo | Permissão | Uso no workflow |
+| --- | --- | --- |
+| Conta | **Workers Editor** no produto Workers | Publicar novas versões do Worker provisionado |
+| Conta | **D1 Write** | Consultar o estado das migrações e aplicar as pendentes |
+| Zona | **Workers Routes Write** | Configurar ou atualizar a rota do domínio |
+| Zona | **Zone Read** | Permitir ao Wrangler localizar a zona |
+
+O primeiro Worker pode ser criado com uma sessão local do Wrangler que tenha
+acesso para provisioná-lo. O papel **Workers Editor** é para deploys de um
+Worker existente. Para este workflow, use o escopo do produto Workers na conta.
+[Permissões de Workers e Custom Domains](https://developers.cloudflare.com/workers/authorization/workers/)
+
+### Salvar o token no GitHub
+
+No repositório **Recall.md**, abra **Settings → Environments → app.recall-md.com
+→ Environment secrets → Add secret**. Use o nome `CLOUDFLARE_API_TOKEN`, cole o
+valor do token em **Value** e salve. Para outro domínio, selecione o ambiente
+com o hostname correspondente.
+
+Também é possível cadastrar o valor pelo GitHub CLI em um terminal interativo.
+Cole o token quando o `gh` solicitar:
+
+```bash
+gh secret set CLOUDFLARE_API_TOKEN --repo gmrodrigues/Recall.md --env app.recall-md.com
+```
+
+Guarde o token apenas como secret do ambiente. Para validar a configuração,
+reexecute o job desse domínio no GitHub Actions e confira a etapa de deploy e
+a revisão publicada em `/health`.
 
 ## 3. Publicar e configurar login
 
