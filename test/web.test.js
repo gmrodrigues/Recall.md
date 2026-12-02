@@ -134,6 +134,11 @@ test('Web DOM: botão do Quiz abre a aba Tentativas sem perder o rascunho', asyn
     { id: 'escolha', type: 'choice', prompt: 'Escolha uma alternativa.', options: ['Errada', 'Certa'], answer: 1 },
     { id: 'texto', type: 'text', prompt: 'Escreva uma resposta.', answer: 'Referência histórica.' }
   ] });
+  let eventTime = Date.parse('2026-11-19T12:00:00Z');
+  const event = store.event.bind(store);
+  t.mock.method(store, 'event', (kind, data) => event(kind, {
+    ...data, created: new Date(eventTime++).toISOString(),
+  }));
   store.attempt(unit.id, { escolha: 0, texto: 'Primeira tentativa' });
   store.attempt(unit.id, { escolha: 1, texto: 'Segunda tentativa' });
   const server = await serve(store, 0), base = `http://127.0.0.1:${server.address().port}`;
