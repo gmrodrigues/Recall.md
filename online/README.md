@@ -69,3 +69,5 @@ quadro, materiais, cartões, histórico, cronogramas e sessões do pupilo. O
 cabeçalho identifica a conta acompanhada. Use os editores de conteúdo da
 interface para enviar propostas. Estados do quadro, progresso e agenda
 continuam sob controle do pupilo.
+
+Guia de provisionamento por domínio: [Configurar um novo ambiente](NEW-ENVIRONMENT.md).

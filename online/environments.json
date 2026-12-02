@@ -1,0 +1,12 @@
+{
+  "recall-online.gmrodrigues.com": {
+    "worker": "recall-online-pilot",
+    "database": "recall-online-pilot",
+    "sender": "login@recall-online.gmrodrigues.com"
+  },
+  "app.recall-md.com": {
+    "worker": "recall-md-app",
+    "database": "recall-md-app",
+    "sender": "login@recall-online.gmrodrigues.com"
+  }
+}
